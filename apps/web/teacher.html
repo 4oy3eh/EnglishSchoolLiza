@@ -9,11 +9,87 @@
             --accent: #2f6df6; --warn: #c2410c; --danger: #b91c1c; }
     * { box-sizing: border-box; }
     body { margin: 0; font: 14px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
-    header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px 20px;
-             display: flex; align-items: center; gap: 12px; }
+    header.topbar { background: #fff; border-bottom: 1px solid var(--line); padding: 10px 20px;
+             display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+             position: sticky; top: 0; z-index: 30; }
     header h1 { font-size: 16px; margin: 0; }
+    header .brand { color: inherit; text-decoration: none; }
     header .spacer { flex: 1; }
-    main { max-width: 1000px; margin: 20px auto; padding: 0 20px; }
+    .topnav { display: flex; gap: 4px; }
+    .navlink { color: var(--muted); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-weight: 500; }
+    .navlink:hover { background: var(--bg); color: var(--fg); }
+    .navlink.active { color: var(--accent); background: #eaf0fe; }
+    main { max-width: 1040px; margin: 20px auto; padding: 0 20px; }
+    a { color: var(--accent); }
+    /* A link that looks like a button (navigation = real <a href>, so middle-click /
+       "open in new tab" work). */
+    .btn { display: inline-block; font: inherit; border: 1px solid var(--line); background: #fff;
+           border-radius: 6px; padding: 5px 10px; color: var(--fg); text-decoration: none;
+           line-height: normal; white-space: nowrap; }
+    .btn:hover, button:not(:disabled):hover { border-color: #b9c2cc; }
+    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn.small { padding: 2px 8px; font-size: 12px; }
+    /* Test-scoped pages: breadcrumbs, title and one tab per page. */
+    .testnav { background: #fff; border-bottom: 1px solid var(--line); }
+    .testnav-inner { max-width: 1040px; margin: 0 auto; padding: 10px 20px 0; }
+    .crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+    .crumbs a { color: var(--muted); text-decoration: none; }
+    .crumbs a:hover { color: var(--accent); text-decoration: underline; }
+    .crumbs .sep { color: #b0b8c2; }
+    .crumbs .current { color: var(--fg); }
+    .test-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 6px; }
+    .test-title { font-size: 18px; margin: 0; text-transform: none; letter-spacing: 0; color: var(--fg); }
+    .tabs-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 2px; overflow-x: auto; flex: 1; min-width: 0; }
+    .tabs a { padding: 8px 14px; border-bottom: 3px solid transparent; color: var(--muted);
+              text-decoration: none; white-space: nowrap; font-weight: 500; }
+    .tabs a:hover { color: var(--fg); }
+    .tabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .live-box { white-space: nowrap; padding-bottom: 8px; }
+    .page-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    .page-head h2 { margin: 0; }
+    .page-head h2.title { text-transform: none; letter-spacing: 0; color: var(--fg); font-size: 16px; }
+    .page-head .spacer { flex: 1; }
+    .add-row { margin-bottom: 8px; }
+    h3.sub { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 14px 0 6px; }
+    .hint { margin: 0 0 10px; font-size: 13px; }
+    .test-link { font-weight: 600; text-decoration: none; }
+    .test-link:hover { text-decoration: underline; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    /* Bank: toolbar + a compact table (title with its contents, one actions menu). */
+    .bank-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
+    .bank-tools input[type="search"] { flex: 1 1 200px; min-width: 0; }
+    .bank-tools label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+    .bank-count { font-size: 12px; margin-left: auto; }
+    table.bank td { vertical-align: top; padding: 8px; }
+    table.bank td.t-level, table.bank td.t-year, table.bank td.t-status { white-space: nowrap; }
+    table.bank td.t-year { font-variant-numeric: tabular-nums; }
+    table.bank td.t-act { text-align: right; width: 1%; }
+    .test-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 4px; }
+    .test-meta .tag { margin-right: 0; }
+    .tag.paper { background: #eaf0fe; color: #2549a8; }
+    .tag.mins { background: none; padding-left: 2px; }
+    /* Level · year · status inside the title cell — shown on phones only (the
+       desktop table has their own columns). */
+    .t-mobile { display: none; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 5px;
+                font-size: 12px; color: var(--muted); }
+    .chip.win-chip { font-size: 11px; cursor: help; }
+    /* One actions menu per bank row. position: fixed, so the table's overflow box
+       never clips it; placed by JS under (or above) its button. */
+    .menu-wrap { display: inline-block; }
+    .menu-btn { white-space: nowrap; }
+    .row-menu { position: fixed; z-index: 45; min-width: 230px; max-width: calc(100vw - 16px);
+                max-height: calc(100vh - 16px); overflow-y: auto; background: #fff;
+                border: 1px solid var(--line); border-radius: 8px; padding: 4px;
+                box-shadow: 0 8px 28px rgba(15, 23, 34, .16); text-align: left; }
+    .row-menu.hidden { display: none; }
+    .row-menu [role="menuitem"] { display: block; width: 100%; text-align: left; border: 0; background: none;
+                border-radius: 6px; padding: 8px 10px; color: var(--fg); text-decoration: none;
+                font: inherit; white-space: nowrap; cursor: pointer; }
+    .row-menu [role="menuitem"]:hover, .row-menu [role="menuitem"]:focus { background: #eef3fe; outline: none; }
+    .row-menu [role="menuitem"].danger { color: var(--danger); }
+    .row-menu [role="menuitem"].danger:hover, .row-menu [role="menuitem"].danger:focus { background: #fdecec; }
+    .row-menu .menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
     section { background: #fff; border: 1px solid var(--line); border-radius: 8px;
               padding: 16px; margin-bottom: 18px; }
     h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
@@ -150,6 +226,33 @@
     .iq-notes { margin: 6px 0; padding-left: 18px; color: var(--warn); }
     .iq-disclaimer { font-size: 12px; }
     /* Phones: wide result tables keep readable columns and scroll inside their box. */
+    @media (max-width: 700px) {
+      header.topbar { padding: 8px 12px; gap: 8px; }
+      #serverClock { order: 10; flex-basis: 100%; font-size: 12px; }
+      main { padding: 0 10px; margin: 12px auto; }
+      section { padding: 12px; }
+      .testnav-inner { padding: 8px 12px 0; }
+      .test-title { font-size: 16px; }
+      .tabs a { padding: 8px 10px; }
+      .tabs { flex-basis: 100%; order: 2; }
+      .live-box { order: 1; padding-bottom: 0; }
+      /* The bank becomes one compact card per test: title + menu on top, then
+         level · year · status on one line. */
+      #testsTable thead { display: none; }
+      #testsTable, #testsTable tbody { display: block; width: 100%; }
+      #testsTable tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px;
+                       border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+      #testsTable td { display: block; border: 0; padding: 0; }
+      #testsTable td.t-title { flex: 1 1 0; min-width: 0; }
+      #testsTable td.t-act { flex: 0 0 auto; width: auto; align-self: flex-start; }
+      #testsTable td.t-level, #testsTable td.t-year, #testsTable td.t-status { display: none; }
+      .t-mobile { display: flex; }
+      .bank-tools input[type="search"] { flex: 1 1 100%; }
+      .bank-tools label { flex: 1 1 28%; flex-direction: column; align-items: stretch; gap: 2px; font-size: 12px; min-width: 0; }
+      .bank-tools select { width: 100%; min-width: 0; }
+      .bank-count { flex-basis: 100%; text-align: right; }
+      .page-head input[type="search"] { flex: 1; min-width: 0; }
+    }
     @media (max-width: 600px) {
       .iq-block { padding: 8px; }
       .iq-block .table-scroll > table { min-width: 420px; }
@@ -157,10 +260,43 @@
     }
     .dr-card { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin-bottom: 12px; }
     .dr-card h3 { font-size: 13px; margin: 0 0 8px; }
-    .dr-svg { display: block; width: 100%; max-width: 420px; height: auto; border: 1px solid var(--line);
-              border-radius: 4px; background: #fff; }
-    .dr-thumb .dr-svg { max-width: 180px; }
+    /* A drawing = the picture (<img>, it sets the aspect) + an SVG overlay in the
+       runner's canvas pixels: the reference (target) and/or the student's ink. */
+    .dr-fig { position: relative; display: block; width: 100%; max-width: 420px; line-height: 0;
+              border: 1px solid var(--line); border-radius: 4px; background: #fff; overflow: hidden; }
+    .dr-fig > img { display: block; width: 100%; height: auto; }
+    .dr-fig > svg.dr-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
     .dr-wrap:not(.show-target) .dr-target { display: none; }
+    .dr-thumb .dr-fig { max-width: 180px; }
+    button.dr-zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in;
+                     text-align: left; border-radius: 4px; }
+    button.dr-zoom:hover .dr-fig, button.dr-zoom:focus-visible .dr-fig { border-color: var(--accent);
+                     box-shadow: 0 0 0 2px #c9d8fd; }
+    .dr-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 860px; }
+    .dr-pair figure { margin: 0; }
+    .dr-pair figcaption, .lb-fig figcaption { font-size: 12px; color: var(--muted); margin-bottom: 4px;
+                     font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .dr-ref-cap { font-size: 12px; margin-top: 2px; }
+    .dr-none { line-height: 1.45; padding: 10px; font-size: 12px; color: var(--muted); }
+    /* Lightbox: the student's drawing next to the reference, with the override. */
+    .lb { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 34, .62);
+          display: flex; align-items: flex-start; justify-content: center; padding: 24px 16px; overflow-y: auto; }
+    .lb.hidden { display: none; }
+    .lb-panel { background: #fff; border-radius: 10px; width: min(1180px, 100%); padding: 16px 18px;
+                box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+    .lb-head { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+    .lb-head h2 { flex: 1; margin: 0; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--fg); }
+    .lb-close { font-size: 22px; line-height: 1; padding: 2px 10px; }
+    .lb-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .lb-fig { margin: 0; }
+    .lb-fig .dr-fig { max-width: none; }
+    .lb-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+    body.lb-open { overflow: hidden; }
+    @media (max-width: 700px) {
+      .lb { padding: 8px; }
+      .lb-panel { padding: 12px; }
+      .lb-pair, .dr-pair { grid-template-columns: 1fr; }
+    }
     .birth-cell { white-space: nowrap; }
     .birth-cell input { width: auto; }
   </style>
@@ -178,69 +314,110 @@
     <p class="err" id="loginErr"></p>
   </section>
 
-  <!-- Кабинет -->
+  <!-- Кабинет: одна страница на экран (hash-роутер в teacher.js) -->
   <div id="app" class="hidden">
-    <header>
-      <h1>Кабинет учителя</h1>
+    <header class="topbar">
+      <a class="brand" href="#/" title="Список тестов"><h1>Кабинет учителя</h1></a>
+      <nav class="topnav" aria-label="Основные разделы">
+        <a id="navTests" class="navlink" href="#/">Тесты</a>
+      </nav>
       <span class="spacer"></span>
       <span id="serverClock" class="muted" title="Время сервера — по нему открываются и закрываются тесты и идут таймеры учеников"></span>
-      <button id="refreshBtn">Обновить</button>
+      <button id="refreshBtn" title="Обновить данные этой страницы">Обновить</button>
       <button id="logoutBtn">Выйти</button>
     </header>
+
+    <!-- Навигация внутри теста: хлебные крошки + вкладки -->
+    <div id="testNav" class="testnav hidden">
+      <div class="testnav-inner">
+        <nav class="crumbs" id="crumbs" aria-label="Вы здесь"></nav>
+        <div class="test-head">
+          <h2 class="test-title" id="testNavTitle"></h2>
+          <span id="testNavStatus" class="pill"></span>
+        </div>
+        <div class="tabs-row">
+          <nav class="tabs" id="testTabs" aria-label="Разделы теста">
+            <a data-tab="students">Ученики</a>
+            <a data-tab="results">Результаты</a>
+            <a data-tab="view">Просмотр</a>
+            <a data-tab="edit">Редактировать</a>
+          </nav>
+          <label class="muted live-box hidden" id="liveBox" title="Обновлять эту страницу каждые 5 секунд">
+            <input type="checkbox" id="liveToggle" /> Наблюдать вживую</label>
+        </div>
+      </div>
+    </div>
+
     <main>
-      <section>
-        <h2>Проверка черновиков — одобрите, чтобы опубликовать</h2>
-        <div class="table-scroll">
-        <table id="reviewTable"><thead>
-          <tr><th>Название</th><th>Уровень</th><th>Разделов</th><th>Вопросов</th><th></th></tr>
-        </thead><tbody></tbody></table>
-        </div>
-        <p class="muted" id="reviewEmpty">Нет черновиков на проверке.</p>
-      </section>
-
-      <section>
-        <h2>Банк тестов</h2>
-        <div class="table-scroll">
-        <table id="testsTable"><thead>
-          <tr><th>Название</th><th>Уровень</th><th>Статус</th><th title="Когда ученики могут начать тест (время этого компьютера)">Окно экзамена</th><th></th></tr>
-        </thead><tbody></tbody></table>
-        </div>
-        <p class="muted hidden" id="testsEmpty">В банке пока нет тестов.</p>
-        <div class="row wrap" style="margin-top:10px">
-          <button id="importToggleBtn" title="Добавить тест из файла JSON (+ картинки и аудио)">Импорт теста (JSON)…</button>
-        </div>
-        <div id="importBox" class="bulk hidden">
-          <div class="ed-grid">
-            <label>Файл теста (JSON) <input type="file" id="importJson" accept=".json,application/json" /></label>
-            <label>Картинки и аудио (имя файла = id в тесте) <input type="file" id="importAssets" multiple accept=".mp3,.png,.jpg,.jpeg,.webp" /></label>
-            <label>Новый id теста (необязательно) <input id="importNewId" placeholder="например a2-2023" /></label>
-            <label class="muted"><input type="checkbox" id="importReplace" /> заменить тест с таким же id (если по нему ещё нет работ)</label>
+      <!-- #/ — Тесты: черновики + банк + импорт -->
+      <div id="testsPage" class="page" data-page="tests">
+        <section>
+          <h2>Проверка черновиков — одобрите, чтобы опубликовать</h2>
+          <div class="table-scroll">
+          <table id="reviewTable"><thead>
+            <tr><th>Название</th><th>Уровень</th><th>Разделов</th><th>Вопросов</th><th></th></tr>
+          </thead><tbody></tbody></table>
           </div>
-          <div class="row" style="margin-top:6px">
-            <button id="importBtn" class="primary">Импортировать как черновик</button>
-            <span class="muted">Тест не публикуется сам — он появится в «Проверке черновиков».</span>
-          </div>
-        </div>
-      </section>
+          <p class="muted" id="reviewEmpty">Нет черновиков на проверке.</p>
+        </section>
 
-      <section id="rosterSection" class="hidden">
-        <h2>Ученики и результаты — <span id="rosterTitle"></span></h2>
-        <div class="row wrap" style="margin-bottom:8px">
-          <input id="studentName" placeholder="Имя ученика" />
-          <input id="studentBirth" type="date" class="hidden" min="1900-01-01"
-                 title="Дата рождения (для норм IQ по возрасту; необязательно)" aria-label="Дата рождения" />
-          <button id="addStudentBtn">Добавить ученика</button>
-          <button id="bulkToggleBtn" title="Добавить сразу несколько учеников">Добавить списком…</button>
-          <span class="spacer" style="flex:1"></span>
+        <section>
+          <h2>Банк тестов</h2>
+          <div class="bank-tools" id="bankTools">
+            <input type="search" id="bankSearch" placeholder="Поиск по названию" aria-label="Поиск по названию" />
+            <label>Уровень <select id="bankLevel"></select></label>
+            <label>Год <select id="bankYear"></select></label>
+            <label>Сортировка <select id="bankSort">
+              <option value="level">по уровню</option>
+              <option value="year">по году (новые сверху)</option>
+              <option value="title">по названию</option>
+            </select></label>
+            <span class="muted bank-count" id="bankCount"></span>
+          </div>
+          <div class="table-scroll">
+          <table id="testsTable" class="bank"><thead>
+            <tr><th>Тест</th><th>Уровень</th><th>Год</th><th>Статус</th><th><span class="sr-only">Действия</span></th></tr>
+          </thead><tbody></tbody></table>
+          </div>
+          <p class="muted hidden" id="testsEmpty">В банке пока нет тестов.</p>
+          <p class="muted hidden" id="bankNoMatch">Ничего не найдено — измените фильтр или поиск.</p>
+          <div class="row wrap" style="margin-top:10px">
+            <button id="importToggleBtn" title="Добавить тест из файла JSON (+ картинки и аудио)">Импорт теста (JSON)…</button>
+          </div>
+          <div id="importBox" class="bulk hidden">
+            <div class="ed-grid">
+              <label>Файл теста (JSON) <input type="file" id="importJson" accept=".json,application/json" /></label>
+              <label>Картинки и аудио (имя файла = id в тесте) <input type="file" id="importAssets" multiple accept=".mp3,.png,.jpg,.jpeg,.webp" /></label>
+              <label>Новый id теста (необязательно) <input id="importNewId" placeholder="например a2-2023" /></label>
+              <label class="muted"><input type="checkbox" id="importReplace" /> заменить тест с таким же id (если по нему ещё нет работ)</label>
+            </div>
+            <div class="row wrap" style="margin-top:6px">
+              <button id="importBtn" class="primary">Импортировать как черновик</button>
+              <span class="muted">Тест не публикуется сам — он появится в «Проверке черновиков».</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- #/test/<id>/students — Ученики -->
+      <section id="rosterSection" class="page hidden" data-page="students">
+        <div class="page-head">
+          <h2>Ученики</h2>
+          <span class="spacer"></span>
           <button id="copyLinkBtn" class="hidden" title="Одна ссылка на тест для всех учеников">Скопировать ссылку для учеников</button>
           <button id="pinCardsBtn" title="Карточки для вырезания: имя, тест, ссылка и PIN каждого ученика">Печать PIN-карточек</button>
           <button id="clearPinLocksBtn" title="Снять все блокировки за неверные PIN в этом тесте (у всех учеников и с общего адреса класса). PIN-коды не меняются">Снять блокировки</button>
-          <button id="finalizeMissingBtn" class="hidden" title="Оценить все сданные работы без оценки или с ошибкой оценивания">Дооценить все</button>
-          <label class="muted"><input type="checkbox" id="liveToggle" /> Наблюдать вживую</label>
+        </div>
+        <div class="row wrap add-row">
+          <input id="studentName" placeholder="Имя ученика" />
+          <input id="studentBirth" type="date" class="hidden" min="1900-01-01"
+                 title="Дата рождения (для норм IQ по возрасту; необязательно)" aria-label="Дата рождения" />
+          <button id="addStudentBtn" class="primary">Добавить ученика</button>
+          <button id="bulkToggleBtn" title="Добавить сразу несколько учеников">Добавить списком…</button>
         </div>
         <div id="bulkBox" class="bulk hidden">
           <textarea id="bulkNames" placeholder="По одному имени в строке, например:&#10;Иван Петров&#10;Мария Сидорова"></textarea>
-          <div class="row" style="margin-top:6px">
+          <div class="row wrap" style="margin-top:6px">
             <button id="bulkAddBtn" class="primary">Добавить всех</button>
             <span class="muted">Пустые строки и повторы имён пропускаются.</span>
             <span class="muted hidden" id="bulkBirthHint">IQ-тест: дату рождения можно дописать через «;» — «Иван Петров; 2010-05-03».</span>
@@ -280,20 +457,26 @@
           </div>
         </details>
         <div id="pinAlert" class="notice hidden" role="status" aria-live="polite"></div>
-        <h2 style="margin-top:12px">Список учеников</h2>
+        <h3 class="sub">Список учеников</h3>
         <div class="table-scroll">
         <table id="rosterTable"><thead>
           <tr><th>Имя</th><th title="Ученик вводит его после выбора имени">PIN</th><th title="Какие части теста выданы ученику">Части</th><th id="birthTh" class="hidden" title="Для норм IQ по возрасту; ученик её не видит">Дата рождения</th><th>Статус</th><th>Срок</th><th></th></tr>
         </thead><tbody></tbody></table>
         </div>
         <p class="muted hidden" id="rosterEmpty">В списке пока никого нет — добавьте учеников.</p>
-        <div class="row wrap" style="margin-top:16px; margin-bottom:8px">
-          <h2 style="margin:0">Результаты</h2>
-          <span class="muted">(по умолчанию — сначала самые подозрительные; нажмите на заголовок, чтобы отсортировать)</span>
-          <span class="spacer" style="flex:1"></span>
-          <input id="resultsSearch" type="search" placeholder="Поиск по имени" />
+      </section>
+
+      <!-- #/test/<id>/results — Результаты -->
+      <section id="resultsSection" class="page hidden" data-page="results">
+        <div class="page-head">
+          <h2>Результаты</h2>
+          <span class="spacer"></span>
+          <input id="resultsSearch" type="search" placeholder="Поиск по имени" aria-label="Поиск по имени" />
           <button id="csvBtn" title="Таблица результатов для Excel">Скачать CSV</button>
+          <button id="finalizeMissingBtn" class="hidden" title="Оценить все сданные работы без оценки или с ошибкой оценивания">Дооценить все</button>
         </div>
+        <p class="muted hint">По умолчанию — сначала самые подозрительные; нажмите на заголовок столбца, чтобы
+          отсортировать. «Подробнее» открывает работу ученика на отдельной странице.</p>
         <div class="table-scroll">
         <table id="resultsTable"><thead>
           <tr>
@@ -313,29 +496,47 @@
         <p class="muted hidden" id="resultsEmpty">Пока никто не начал тест.</p>
       </section>
 
-      <section id="detailSection" class="hidden">
-        <h2>Работа ученика — ответы, письмо, балл, рекомендательный вердикт и запись действий</h2>
+      <!-- #/test/<id>/attempt/<attemptId> — Работа ученика -->
+      <section id="detailSection" class="page hidden" data-page="attempt">
+        <div class="page-head">
+          <a id="backToResults" class="btn" href="#/">← К результатам</a>
+          <h2 id="detailTitle" class="title">Работа ученика</h2>
+        </div>
+        <p class="muted hint">Ответы, письмо, балл, рекомендательный вердикт и запись действий.</p>
         <div id="detailBody"></div>
       </section>
 
-      <section id="editorSection" class="hidden">
-        <div class="row wrap">
-          <h2 style="margin:0">Редактор теста — <span id="edTitle"></span></h2>
-          <span class="spacer" style="flex:1"></span>
+      <!-- #/test/<id>/edit — Редактор -->
+      <section id="editorSection" class="page hidden" data-page="edit">
+        <div class="page-head">
+          <h2>Редактор теста — <span id="edTitle"></span></h2>
+          <span class="spacer"></span>
           <button id="edPreviewBtn" title="Как тест увидит ученик — без ключа ответов">Предпросмотр как ученик</button>
-          <button id="edCloseBtn">Закрыть редактор</button>
+          <button id="edCloseBtn" title="Вернуться к списку тестов">Закрыть редактор</button>
         </div>
         <div id="edBanner"></div>
         <div id="edBody"></div>
         <div id="edPreview" class="hidden"></div>
       </section>
 
-      <section id="testViewSection" class="hidden">
+      <!-- #/test/<id>/view — Просмотр теста -->
+      <section id="testViewSection" class="page hidden" data-page="view">
         <h2>Просмотр теста — <span id="testViewTitle"></span></h2>
         <p class="muted">Проверьте состав: каждый вопрос с ключом ответа. Ученики эту страницу не видят.</p>
         <div id="testViewBody"></div>
       </section>
     </main>
+  </div>
+
+  <!-- Рисунок крупно: ответ ученика рядом с эталоном -->
+  <div id="lightbox" class="lb hidden" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+    <div class="lb-panel">
+      <div class="lb-head">
+        <h2 id="lbTitle"></h2>
+        <button type="button" id="lbClose" class="lb-close" aria-label="Закрыть" title="Закрыть (Esc)">×</button>
+      </div>
+      <div id="lbBody"></div>
+    </div>
   </div>
 
   <script src="teacher.js"></script>

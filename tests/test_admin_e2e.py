@@ -5,7 +5,9 @@ Boots uvicorn on a throwaway sqlite DB seeded with the published demo test (the
 real attempts, then drives `apps/web/teacher.html`: sign in, open the test, check the
 "copy student link" button exists, bulk-add two students, sort the results table,
 and trigger a server refusal (delete a test that has attempts without force) to
-assert the Russian error toast appears.
+assert the Russian error toast appears. The dashboard is one page per screen (hash
+router): the smoke test also walks the pages by link, opens an attempt on its own
+page, reloads that deep link, uses Back / Forward and opens an unknown test.
 
 Skips cleanly when Playwright/Chromium isn't installed.
 """
@@ -31,6 +33,7 @@ import app.persistence.models  # noqa: F401  (register tables on Base.metadata)
 from app.content.seed import SEED_TEST_ID, seed
 from app.content.storage import FilesystemStorage
 from app.core.db import Base
+from tests.dashboard_helpers import bank_action
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -152,6 +155,14 @@ def _names(page: object) -> list[str]:
     )
 
 
+def _visible_pages(page: object) -> list[str]:
+    """The ids of the dashboard pages currently shown (exactly one is expected)."""
+    return page.eval_on_selector_all(  # type: ignore[attr-defined]
+        "#app main > .page",
+        "els => els.filter(e => !e.classList.contains('hidden')).map(e => e.id)",
+    )
+
+
 def test_teacher_dashboard_smoke(live_server: str) -> None:
     base_url = live_server
     bao = _start(base_url, "Bao")
@@ -189,9 +200,19 @@ def test_teacher_dashboard_smoke(live_server: str) -> None:
             assert link_btn.count() == 1
             assert "Скопировать ссылку для учеников" in link_btn.inner_text()
 
-            row.locator('[data-act="open"]').click()
+            # Page links are real <a href> (middle-click / new tab work).
+            assert row.locator('[data-act="open"]').get_attribute("href") == (
+                f"#/test/{SEED_TEST_ID}/students"
+            )
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
             page.locator("#rosterSection").wait_for(state="visible")
             assert page.locator("#copyLinkBtn").is_visible()
+            # Exactly one page at a time; the test bar shows the crumbs + active tab.
+            assert _visible_pages(page) == ["rosterSection"]
+            assert page.locator("#testNav").is_visible()
+            assert "Тесты" in page.inner_text("#crumbs")
+            assert page.locator("#testTabs a.active").get_attribute("data-tab") == "students"
 
             # PINs: the roster table shows each student's PIN (teacher data).
             pins = {r["display_name"]: r["pin"] for r in _teacher_roster(base_url)}
@@ -250,7 +271,11 @@ def test_teacher_dashboard_smoke(live_server: str) -> None:
             )
             page.locator(".toast.ok", has_text="Добавлено учеников: 2").wait_for()
 
-            # Results: two attempts; sort by name asc, then desc.
+            # Results (their own page): two attempts; sort by name asc, then desc.
+            page.click('#testTabs a[data-tab="results"]')
+            page.locator("#resultsSection").wait_for(state="visible")
+            assert _visible_pages(page) == ["resultsSection"]
+            assert page.url.endswith(f"#/test/{SEED_TEST_ID}/results")
             page.wait_for_function(
                 "() => document.querySelectorAll('#resultsTable tbody tr').length === 2"
             )
@@ -264,8 +289,51 @@ def test_teacher_dashboard_smoke(live_server: str) -> None:
             assert _names(page) == ["Anna"]
             page.fill("#resultsSearch", "")
 
+            # The attempt opens on its own page (a link), with a way back.
+            detail_link = page.locator(
+                f'#resultsTable tr[data-attempt="{bao}"] [data-act="detail"]'
+            )
+            assert detail_link.get_attribute("href") == f"#/test/{SEED_TEST_ID}/attempt/{bao}"
+            detail_link.click()
+            page.locator("#detailBody section.integrity").wait_for()
+            assert _visible_pages(page) == ["detailSection"]
+            assert "Bao" in page.text_content("#detailTitle")
+            assert "Bao" in page.inner_text("#crumbs")
+            assert page.locator("#testTabs a.active").get_attribute("data-tab") == "results"
+            # A deep link survives a reload (the test is loaded by id first).
+            page.reload()
+            page.locator("#detailBody section.integrity").wait_for()
+            assert _visible_pages(page) == ["detailSection"]
+            assert "Bao" in page.text_content("#detailTitle")
+            # Browser Back / Forward walk the pages.
+            page.go_back()
+            page.locator("#resultsSection").wait_for(state="visible")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#resultsTable tbody tr').length === 2"
+            )
+            page.go_back()
+            page.locator("#rosterSection").wait_for(state="visible")
+            assert _visible_pages(page) == ["rosterSection"]
+            page.go_forward()
+            page.locator("#resultsSection").wait_for(state="visible")
+            # «← К результатам» on the attempt page.
+            page.locator(f'#resultsTable tr[data-attempt="{bao}"] [data-act="detail"]').click()
+            page.locator("#detailSection").wait_for(state="visible")
+            page.click("#backToResults")
+            page.locator("#resultsSection").wait_for(state="visible")
+
+            # A deep link to an unknown test: a toast and back to the list.
+            page.goto(f"{base_url}/web/teacher.html#/test/no-such-test/results")
+            page.locator(".toast.error", has_text="Тест не найден").wait_for()
+            page.wait_for_function("() => location.hash === '#/'")
+            page.locator("#testsPage").wait_for(state="visible")
+            assert _visible_pages(page) == ["testsPage"]
+            assert page.locator("#testNav").is_hidden()
+            page.locator(".toast.error button").first.click()
+
             # Trigger a server refusal: the stats read is stale (says no attempts), so
             # the UI deletes WITHOUT force -> the server refuses (409) -> Russian toast.
+            row.wait_for()
             page.route(
                 f"**/admin/tests/{SEED_TEST_ID}/stats",
                 lambda route: route.fulfill(
@@ -281,7 +349,8 @@ def test_teacher_dashboard_smoke(live_server: str) -> None:
                     ),
                 ),
             )
-            row.locator('[data-act="delete"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="delete"]').click()
             toast = page.locator(".toast.error", has_text="В тесте уже есть работы учеников")
             toast.wait_for()
             assert "Не удалось удалить тест" in toast.inner_text()
@@ -402,6 +471,27 @@ def _hostile_detail(data: dict) -> dict:
     data["skills"] = [
         {"skill": XSS, "score": 1, "max_score": 2, "strengths": XSS, "weaknesses": XSS}
     ]
+    # A hostile drawing (the demo test has none): every string is the payload, so
+    # the drawing cards, the breakdown's reference and the lightbox are covered too.
+    data["responses"].append(
+        {
+            "item_id": XSS, "item_no": XSS, "section_id": XSS, "section_title": XSS,
+            "skill": XSS, "item_type": "drawing", "prompt": XSS, "bullet_points": [],
+            "word_min": None, "student_answer": XSS, "writing_text": None,
+            "correct_answer": None, "is_correct": False, "partial": False, "note": XSS,
+            "awarded": 0, "max_points": 1, "needs_review": True, "manual": False,
+            "history": [],
+            "drawing": {
+                "asset_id": XSS, "mode": XSS, "square": None,
+                "target": {
+                    "mode": "lines", "square": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8},
+                    "segments": [{"a": [0, 0], "b": [1, 1]}], "allow_transforms": XSS,
+                },
+                "w": 200, "h": 100, "strokes": [[[10, 10], [150, 80]], [[30, 30]]],
+                "unreadable": False,
+            },
+        }
+    )
     data.update(summary=XSS, report_status="failed", report_error=XSS, verdict_source="stored")
     return data
 
@@ -482,17 +572,21 @@ def test_dashboard_escapes_hostile_server_values(live_server: str) -> None:
             page.click("#loginBtn")
             row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
             row.wait_for()
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
+            page.wait_for_function(
+                "(n) => [...document.querySelectorAll('#rosterTable tbody td:first-child')]"
+                ".some(e => e.textContent === n)",
+                arg=XSS_NAME,
+            )
+            assert_clean(page, "the roster")
+            page.click('#testTabs a[data-tab="results"]')
             page.wait_for_function(
                 "() => document.querySelectorAll('#resultsTable tbody tr').length === 2"
             )
 
             # -- list: the name is text; the model id stays inside the title ------ #
             assert XSS_NAME in _names(page)
-            roster_names = page.eval_on_selector_all(
-                "#rosterTable tbody td:first-child", "els => els.map(e => e.textContent)"
-            )
-            assert XSS_NAME in roster_names
             evil_row = page.locator(f'#resultsTable tr[data-attempt="{evil}"]')
             chip = evil_row.locator(".susp-chip")
             assert chip.inner_text() == "0.70"
@@ -542,10 +636,25 @@ def test_dashboard_escapes_hostile_server_values(live_server: str) -> None:
             assert detail.locator(".integrity-writing").count() >= 1
             assert XSS in detail.locator("table.timeline").inner_text()
             assert "<img src=x" in detail.inner_text()
+            assert XSS_NAME in page.inner_text("#crumbs")  # the name in the breadcrumbs
             assert_clean(page, "the attempt detail")
 
+            # -- the drawing lightbox (student vs reference) ---------------------- #
+            card = detail.locator(".dr-card").first
+            assert card.locator(".dr-ref .dr-target line").count() == 1
+            assert detail.locator("table.breakdown .dr-ref").count() == 1
+            card.locator(".dr-student [data-dr-open]").click()
+            page.locator("#lightbox").wait_for(state="visible")
+            assert XSS in page.inner_text("#lbTitle")
+            assert XSS in page.inner_text("#lbBody .lb-note")
+            src = page.locator("#lbBody img").first.get_attribute("src") or ""
+            assert src.startswith("/assets/") and "/" not in src[len("/assets/"):]
+            assert_clean(page, "the drawing lightbox")
+            page.keyboard.press("Escape")
+            page.locator("#lightbox").wait_for(state="hidden")
+
             # -- test review (item prompts, options, stimulus, asset ids) --------- #
-            row.locator('[data-act="view"]').click()
+            page.click('#testTabs a[data-tab="view"]')
             page.locator("#testViewBody .tv-sec").first.wait_for()
             assert "<img src=x" in page.inner_text("#testViewBody")
             for src in page.eval_on_selector_all(
@@ -558,6 +667,8 @@ def test_dashboard_escapes_hostile_server_values(live_server: str) -> None:
             assert_clean(page, "the test review")
 
             # -- printable report (its own page + its own esc) -------------------- #
+            page.click('#testTabs a[data-tab="results"]')
+            evil_row.wait_for()
             with page.expect_popup() as popup_info:
                 evil_row.locator('[data-act="print"]').click()
             report = popup_info.value
@@ -568,14 +679,228 @@ def test_dashboard_escapes_hostile_server_values(live_server: str) -> None:
             assert_clean(page, "the dashboard after the report opened")
 
             # -- PIN cards (their own page + their own esc) ----------------------- #
+            page.click('#testTabs a[data-tab="students"]')
+            page.locator("#pinCardsBtn").wait_for(state="visible")
             with page.expect_popup() as popup_info:
                 page.click("#pinCardsBtn")
             cards_page = popup_info.value
             cards_page.locator(".card").first.wait_for()
             assert XSS_NAME in cards_page.inner_text("#pages")
             assert_clean(cards_page, "the PIN cards")
+
+            # -- the bank: titles, tags, level / year filters, the row menu -------- #
+            context.route("**/admin/tests", lambda route: _rewrite(route, _poison))
+            page.click("#navTests")
+            bank_row = page.locator("#testsTable tbody tr").first
+            bank_row.wait_for()
+            assert XSS in bank_row.locator(".test-link").inner_text()
+            assert XSS in page.inner_text("#bankLevel")  # an unknown level, as text
+            bank_row.locator('[data-act="menu"]').click()
+            bank_row.locator(".row-menu").wait_for(state="visible")
+            for href in bank_row.locator(".row-menu a").evaluate_all(
+                "els => els.map(e => e.getAttribute('href'))"
+            ):
+                assert href.startswith("#/test/") and "<" not in href and '"' not in href
+            assert_clean(page, "the bank and its row menu")
             assert page_errors == []
 
+            browser.close()
+    except PlaywrightError as exc:  # pragma: no cover - environment-dependent
+        if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
+            pytest.skip(f"Chromium not installed: {exc}")
+        raise
+
+
+def _synthetic_bank(rows: list[dict]) -> list[dict]:
+    """The real bank + four fabricated tests (copies of the seed's sections) so the
+    level / year filters and the sorts have something to work on (client-side only)."""
+    seed_test = next(t for t in rows if t["id"] == SEED_TEST_ID)
+
+    def clone(test_id: str, title: str, level: str, status: str = "published") -> dict:
+        t = json.loads(json.dumps(seed_test))
+        t.update(id=test_id, title=title, level=level, status=status)
+        t.update(opens_at=None, closes_at=None)
+        return t
+
+    return [
+        *rows,
+        clone("syn-b1-2020", "B1 Preliminary 2020 (sample)", "B1_PRELIMINARY", "draft"),
+        clone("syn-movers", "Movers 2018 Vol 1 (sample)", "A1_MOVERS"),
+        clone("syn-iq", "Synthetic IQ", "IQ"),
+        clone("syn-c1-2022", "C1 Advanced 2022", "C1_ADVANCED"),
+    ]
+
+
+def _bank_ids(page: object) -> list[str]:
+    return page.eval_on_selector_all(  # type: ignore[attr-defined]
+        "#testsTable tbody tr", "rows => rows.map(r => r.dataset.testId)"
+    )
+
+
+def test_bank_menu_tags_filters_and_sort(live_server: str) -> None:
+    """The bank: one «Действия ▾» menu per row (Esc / outside click close it, one at a
+    time, never clipped, actions work from it), the contents tags + minutes under
+    each title, no window chip for an unrestricted test, level / year filters, the
+    three sorts, the search, «Ничего не найдено», and the choices remembered."""
+    base_url = live_server
+    try:
+        with sync_api.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page_errors: list[str] = []
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+
+            def _bank(route) -> None:  # noqa: ANN001
+                response = route.fetch()
+                route.fulfill(response=response, json=_synthetic_bank(response.json()))
+
+            page.route("**/admin/tests", _bank)
+            page.goto(f"{base_url}/web/teacher.html")
+            page.fill("#password", PASSWORD)
+            page.click("#loginBtn")
+            seed_row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
+            seed_row.wait_for()
+
+            # -- what each test contains ------------------------------------------ #
+            tags = seed_row.locator(".test-meta .tag.paper").all_inner_texts()
+            assert tags == ["Reading & Writing", "Listening"]
+            assert "30 мин" in seed_row.locator(".test-meta .tag.mins").inner_text()
+            assert seed_row.locator(".win-chip").count() == 0  # unrestricted: no chip
+            assert seed_row.locator(".t-year").inner_text() == "без года"
+            b1 = page.locator('#testsTable tr[data-test-id="syn-b1-2020"]')
+            assert b1.locator(".tag.paper").all_inner_texts() == [
+                "Reading",
+                "Listening",
+                "Writing",
+            ]
+            assert b1.locator(".t-year").inner_text() == "2020"
+            c1 = page.locator('#testsTable tr[data-test-id="syn-c1-2022"]')
+            assert c1.locator(".tag.paper").first.inner_text() == "Reading & Use of English"
+            iq = page.locator('#testsTable tr[data-test-id="syn-iq"]')
+            assert iq.locator(".tag.paper").all_inner_texts() == ["IQ · 4 субтеста"]
+            assert "черновик" in b1.locator(".t-status").inner_text()  # status stays as info
+
+            # -- sorts: level (default, CEFR order, IQ last), year, title ---------- #
+            assert _bank_ids(page) == [
+                "syn-movers",
+                SEED_TEST_ID,
+                "syn-b1-2020",
+                "syn-c1-2022",
+                "syn-iq",
+            ]
+            page.select_option("#bankSort", "year")
+            assert _bank_ids(page) == [
+                "syn-c1-2022",
+                "syn-b1-2020",
+                "syn-movers",
+                SEED_TEST_ID,
+                "syn-iq",
+            ]
+            page.select_option("#bankSort", "title")
+            assert _bank_ids(page) == [
+                SEED_TEST_ID,
+                "syn-b1-2020",
+                "syn-c1-2022",
+                "syn-movers",
+                "syn-iq",
+            ]
+
+            # -- filters + search ------------------------------------------------- #
+            levels = page.locator("#bankLevel option").all_inner_texts()
+            assert levels[0] == "Все уровни" and levels[-1] == "IQ-тест"
+            years = page.locator("#bankYear option").all_inner_texts()
+            assert years == ["Все годы", "2022", "2020", "2018", "без года"]
+            page.select_option("#bankLevel", "B1_PRELIMINARY")
+            assert _bank_ids(page) == ["syn-b1-2020"]
+            page.select_option("#bankLevel", "")
+            page.select_option("#bankYear", "none")
+            assert _bank_ids(page) == [SEED_TEST_ID, "syn-iq"]
+            page.select_option("#bankYear", "2018")
+            assert _bank_ids(page) == ["syn-movers"]
+            page.select_option("#bankYear", "")
+            page.fill("#bankSearch", "zzz")
+            assert _bank_ids(page) == []
+            assert page.locator("#bankNoMatch").is_visible()
+            page.fill("#bankSearch", "movers")
+            assert _bank_ids(page) == ["syn-movers"]
+            assert page.locator("#bankNoMatch").is_hidden()
+            # Remembered for this viewer (localStorage) across a reload.
+            page.select_option("#bankLevel", "A1_MOVERS")
+            page.reload()
+            page.locator('#testsTable tr[data-test-id="syn-movers"]').wait_for()
+            assert page.input_value("#bankSearch") == "movers"
+            assert page.input_value("#bankLevel") == "A1_MOVERS"
+            assert page.input_value("#bankSort") == "title"
+            page.fill("#bankSearch", "")
+            page.select_option("#bankLevel", "")
+            page.select_option("#bankSort", "level")
+            assert len(_bank_ids(page)) == 5
+
+            # -- the row menu ------------------------------------------------------ #
+            btn = seed_row.locator('[data-act="menu"]')
+            menu = seed_row.locator(".row-menu")
+            assert btn.get_attribute("aria-haspopup") == "menu"
+            assert menu.is_hidden()
+            hrefs = dict(
+                menu.locator("a").evaluate_all(
+                    "els => els.map(e => [e.dataset.act, e.getAttribute('href')])"
+                )
+            )
+            pages = {"open": "students", "results": "results", "view": "view", "edit": "edit"}
+            assert hrefs == {a: f"#/test/{SEED_TEST_ID}/{p}" for a, p in pages.items()}
+            # Published: link + unpublish; a draft has neither.
+            assert menu.locator('[data-act="link"]').count() == 1
+            assert menu.locator('[data-act="unpublish"]').count() == 1
+            assert b1.locator('.row-menu [data-act="link"]').count() == 0
+            assert b1.locator('.row-menu [data-act="unpublish"]').count() == 0
+            btn.click()
+            menu.wait_for(state="visible")
+            assert btn.get_attribute("aria-expanded") == "true"
+            # Not clipped: the whole menu is inside the viewport.
+            box = menu.bounding_box()
+            vp = page.viewport_size
+            assert box and vp and box["x"] >= 0 and box["y"] >= 0
+            assert box["x"] + box["width"] <= vp["width"]
+            assert box["y"] + box["height"] <= vp["height"]
+            page.keyboard.press("Escape")
+            menu.wait_for(state="hidden")
+            assert btn.get_attribute("aria-expanded") == "false"
+            assert page.evaluate("document.activeElement?.dataset.act") == "menu"
+            # Outside click closes it; opening another closes the first.
+            btn.click()
+            menu.wait_for(state="visible")
+            page.click("#testsPage h2")
+            menu.wait_for(state="hidden")
+            btn.click()
+            b1.locator('[data-act="menu"]').click()
+            b1.locator(".row-menu").wait_for(state="visible")
+            assert menu.is_hidden()
+            assert page.locator(".row-menu:not(.hidden)").count() == 1
+            page.keyboard.press("Escape")
+
+            # Actions from the menu: export (a download), then a page link.
+            with page.expect_download() as dl:
+                bank_action(page, SEED_TEST_ID, "export")
+            assert dl.value.suggested_filename == f"{SEED_TEST_ID}.json"
+            bank_action(page, SEED_TEST_ID, "results")
+            page.locator("#resultsSection").wait_for(state="visible")
+            assert page.locator(".row-menu:not(.hidden)").count() == 0
+
+            # Phones: a card per test, the menu still fits, no sideways scroll.
+            page.click("#navTests")
+            seed_row.wait_for()
+            if os.environ.get("BANK_SHOT"):  # optional: a desktop screenshot for review
+                page.screenshot(path=os.environ["BANK_SHOT"].replace(".png", "-desktop.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            btn.click()
+            menu.wait_for(state="visible")
+            box = menu.bounding_box()
+            assert box and box["x"] >= 0 and box["x"] + box["width"] <= 390
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            if os.environ.get("BANK_SHOT"):  # optional: a phone screenshot for review
+                page.screenshot(path=os.environ["BANK_SHOT"])
+            page.keyboard.press("Escape")
+            assert page_errors == []
             browser.close()
     except PlaywrightError as exc:  # pragma: no cover - environment-dependent
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
@@ -613,7 +938,8 @@ def test_pin_lock_banner_and_clear_button(live_server: str) -> None:
             page.click("#loginBtn")
             row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
             row.wait_for()
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
             banner = page.locator("#pinAlert")
             banner.wait_for(state="visible")
             text = banner.inner_text()

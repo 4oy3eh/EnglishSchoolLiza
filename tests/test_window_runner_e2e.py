@@ -243,12 +243,17 @@ def test_dashboard_window_panel_open_and_close_now(live_server: tuple[str, str])
             page.click("#loginBtn")
             row = page.locator(f'#testsTable tr[data-test-id="{LATER}"]')
             row.wait_for()
-            assert "откроется" in row.locator(".win-cell").inner_text()
+            # A set window: a chip under the title (with an explanatory tooltip).
+            chip = row.locator(".win-chip")
+            assert "откроется" in chip.inner_text()
+            assert "Окно экзамена" in (chip.get_attribute("title") or "")
             seed_row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
-            assert seed_row.locator(".win-cell").inner_text() == "без ограничений"
+            assert seed_row.locator(".win-chip").count() == 0  # unrestricted: no chip at all
             _wait_text(page, "#serverClock", "Время сервера:")
 
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+
+            row.locator('.row-menu [data-act="open"]').click()
             page.wait_for_selector("#rosterSection:not(.hidden)")
             page.click("#windowBox summary")
             assert page.input_value("#windowOpens")  # filled from the stored window
@@ -258,7 +263,11 @@ def test_dashboard_window_panel_open_and_close_now(live_server: tuple[str, str])
             _wait_text(page, "#windowSummary", "открыт до")
             info = http_json(f"{base_url}/exam/tests/{LATER}/info")
             assert info["window_state"] == "open"
-            assert "открыт до" in row.locator(".win-cell").inner_text()
+            # The bank (its own page) shows the new window; Back returns to the roster.
+            page.click("#navTests")
+            _wait_text(page, f'#testsTable tr[data-test-id="{LATER}"] .win-chip', "открыт до")
+            page.go_back()
+            page.wait_for_selector("#rosterSection:not(.hidden)")
 
             page.click("#windowCloseNowBtn")
             _wait_text(page, "#windowSummary", "закрыт")
@@ -271,7 +280,8 @@ def test_dashboard_window_panel_open_and_close_now(live_server: tuple[str, str])
             page.goto(f"{base_url}/web/teacher.html")
             row = page.locator(f'#testsTable tr[data-test-id="{LATER}"]')
             row.wait_for()
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
             page.wait_for_selector("#rosterSection:not(.hidden)")
             page.click("#windowBox summary")
 

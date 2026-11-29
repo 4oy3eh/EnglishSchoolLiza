@@ -109,7 +109,8 @@ def test_teacher_assigns_listening_only_and_student_sees_only_listening(
             teacher.click("#loginBtn")
             row = teacher.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
             row.wait_for()
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
             teacher.locator("#rosterSection").wait_for(state="visible")
 
             # «Части теста»: untick «Все части», keep only Listening.
@@ -190,11 +191,10 @@ def test_teacher_assigns_listening_only_and_student_sees_only_listening(
             )
             assert (LISTENING_MIN - 1) * 60 <= state["remaining_seconds"] <= LISTENING_MIN * 60
 
-            # Back on the dashboard, Lena's parts are locked now.
+            # Back on the dashboard (the reload keeps the «Ученики» page: deep link),
+            # Lena's parts are locked now.
             teacher.reload()
-            teacher.locator(
-                f'#testsTable tr[data-test-id="{SEED_TEST_ID}"] [data-act="open"]'
-            ).click()
+            teacher.locator("#rosterSection").wait_for(state="visible")
             lena_row = teacher.locator("#rosterTable tbody tr", has_text="Lena")
             lena_row.wait_for()
             teacher.wait_for_function(

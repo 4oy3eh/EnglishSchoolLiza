@@ -296,7 +296,8 @@ def _dashboard_shows_the_stored_verdict(base_url: str, attempt_id: str, verdict:
         page.click("#loginBtn")
         test_row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
         test_row.wait_for()
-        test_row.locator('[data-act="open"]').click()
+        test_row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+        test_row.locator('.row-menu [data-act="results"]').click()
 
         # Results row: the STORED rule-engine suspicion as a chip whose tooltip names
         # the rule behind it; a blocked paste alone is below the "✍ AI?" threshold.
@@ -406,7 +407,8 @@ def _dashboard_shows_the_stored_verdict(base_url: str, attempt_id: str, verdict:
 
         page.route(f"**/admin/tests/{SEED_TEST_ID}/results", _gemini_row)
         page.route(f"**/admin/results/{attempt_id}", _gemini_detail)
-        page.click("#refreshBtn")
+        # The results page (its own page) re-reads the rows when it is opened.
+        page.click('#testTabs a[data-tab="results"]')
         marker = row.locator(".ai-mark")
         marker.wait_for()
         assert marker.inner_text() == "✍ AI?"
@@ -415,6 +417,8 @@ def _dashboard_shows_the_stored_verdict(base_url: str, attempt_id: str, verdict:
         chip = row.locator(".susp-chip")
         assert chip.inner_text().strip() == f"{verdict['suspicion_score']:.2f}"
         assert "по правилам, без ИИ" in (chip.get_attribute("title") or "")
+        # Back to the attempt page (browser Back): it re-reads the detail.
+        page.go_back()
         opinion = section.locator(".second-opinion")
         opinion.wait_for()
         assert opinion.locator("h3").first.text_content() == "Второе мнение (Gemini) по письму"

@@ -2,7 +2,7 @@
  *
  * Loaded after teacher.js and reuses its helpers (api, guard, toast, showError,
  * esc, assetUrl, levelLabel, LEVELS, SKILLS, TEST_STATUS, refresh,
- * renderStimulusReview, windowLabel) and its B2–C2 constants FIVE_SKILL_LEVELS /
+ * renderStimulusReview, windowLabel, and the router's go / testHref / bankTests) and its B2–C2 constants FIVE_SKILL_LEVELS /
  * KWT_LIMITS / kwtLimits — so teacher.html must load teacher.js BEFORE this file. Every server value is interpolated through esc(); asset
  * ids go through assetUrl() (app/admin/CLAUDE.md).
  *
@@ -87,18 +87,17 @@ async function openEditor(testId) {
   editorPapers = await api(`/tests/${edQ(testId)}/papers`).catch(() => null);
   $("#edPreview").classList.add("hidden");
   $("#edPreview").innerHTML = "";
-  $("#editorSection").classList.remove("hidden");
+  // The router (teacher.js) shows the page: #/test/<id>/edit.
   renderEditor();
-  $("#editorSection").scrollIntoView({ behavior: "smooth" });
 }
 
+// Called by the router when the teacher leaves the editor page (and on sign-out).
 function closeEditor() {
   editorTest = null;
   editorStats = null;
   editorPapers = null;
   editorForce = false;
-  const sec = $("#editorSection");
-  if (sec) sec.classList.add("hidden");
+  if ($("#edBanner")) $("#edBanner").innerHTML = "";
   if ($("#edBody")) $("#edBody").innerHTML = "";
   if ($("#edPreview")) $("#edPreview").innerHTML = "";
 }
@@ -250,8 +249,8 @@ function renderBanner() {
 async function duplicateForEdit() {
   const copy = await api(`/tests/${edQ(editorTest.id)}/duplicate`, { method: "POST" });
   toast(`Создан черновик «${copy.title}» (id ${copy.id}). Редактируйте его и одобрите в «Проверке черновиков».`, "ok", { timeout: 8000 });
-  await refresh();
-  await openEditor(copy.id);
+  bankTests = null; // the copy is new: the router re-reads the bank list
+  go(testHref(copy.id, "edit"));
 }
 
 function renderEditor() {
@@ -276,8 +275,8 @@ function renderEditor() {
       <div class="row" style="margin-top:6px"><button class="primary" data-act="save-meta">Сохранить</button>
         <span class="muted">id теста: ${esc(t.id)}</span></div>
       <div id="edPaperMinutes"></div>
-      <p class="muted" data-f="window-note">Окно экзамена: ${esc(windowLabel(t).text)} — задаётся в
-        «Ученики и результаты» и меняется в любой момент, даже у опубликованного теста с работами.</p>
+      <p class="muted" data-f="window-note">Окно экзамена: ${esc(windowLabel(t).text)} — задаётся на вкладке
+        «Ученики» и меняется в любой момент, даже у опубликованного теста с работами.</p>
       <p class="err"></p>
     </div>
     <div id="edSections"></div>
@@ -938,4 +937,4 @@ function renderPreviewItem(it, i) {
 }
 
 $("#edPreviewBtn").onclick = guard("Не удалось открыть предпросмотр", showPreview);
-$("#edCloseBtn").onclick = () => closeEditor();
+$("#edCloseBtn").onclick = () => go("#/");

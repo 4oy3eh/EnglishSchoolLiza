@@ -306,10 +306,11 @@ shows them side by side. It owns:
   published test with attempts, no `force`). HTTP: `PUT /admin/tests/{id}/window`
   (`opens_at` / `closes_at` ISO with a zone, `late_start_grace_minutes` 0..1440; naive or
   reversed → Russian 400), `POST …/window/open-now` (`minutes` 1..1440), `POST
-  …/window/close-now`, `GET /admin/server-time`. Dashboard: «Окно экзамена» panel in the
-  roster section (datetime-local pickers in the teacher's local time ↔ UTC ISO; refilled
-  only when the stored window changes, so polling never wipes typing), «Окно экзамена»
-  column in the bank (`windowLabel`, on the SERVER clock), «Время сервера» in the header
+  …/window/close-now`, `GET /admin/server-time`. Dashboard: «Окно экзамена» panel on the
+  «Ученики» page (datetime-local pickers in the teacher's local time ↔ UTC ISO; refilled
+  only when the stored window changes, so polling never wipes typing), a window chip under
+  the bank title ONLY when a window is set (`windowLabel`, on the SERVER clock; tooltip
+  explains it; no chip = unrestricted), «Время сервера» in the header
   with a skew warning ≥ 1 min, the window on the PIN cards. Tests:
   `tests/test_exam_window.py`, `tests/test_window_runner_e2e.py`.
 - **Log every admin action** at INFO (auditability): approve, unpublish, delete,
@@ -354,7 +355,19 @@ shows them side by side. It owns:
   points alone can't tell); `note` = the cancellation feedback.
 - **Teacher UI (17.6, `apps/web/teacher.js` + `teacher-report.html`):** birth-date
   column / add fields on IQ tests, the IQ block (card + print) with the non-clinical
-  disclaimer, drawing cards (SVG strokes, target overlay toggle, ✓ / ✗ override).
+  disclaimer, drawing cards (✓ / ✗ override).
+- **Drawing comparison.** Every drawing is shown as «Ответ ученика» (picture + ink;
+  «наложить эталон» lays the target over it) next to «Эталон» (picture + target zones /
+  lines only, never ink) — in the drawings section and in the breakdown's «Правильно»
+  column. One renderer: `drawingSVG(dr, {ink, target})` = an `<img>` (sets the aspect
+  ratio) + an SVG overlay in the runner's canvas px (`drawingInkSVG` /
+  `drawingTargetSVG`; a blank answer without a canvas size uses a nominal 1000 × 1000
+  box). A click on either figure opens the lightbox (`#lightbox`, `openLightbox` /
+  `renderLightbox` / `closeLightbox`): both large side by side (stacked on phones), the
+  overlay toggle, points, the grader's note (detail + confidence) and the ✓ / ✗ override
+  through the same `gradeItem` path; it re-renders from every fresh detail (override,
+  live refresh) and closes on Esc / a click outside / × / any navigation. The print
+  report has no drawings (the `StudentReport` carries none), so nothing to compare there.
 
 ## Layout
 - `auth.py` — `TokenSigner` (mint/verify HMAC bearer token) + `verify_password` +
@@ -367,8 +380,8 @@ shows them side by side. It owns:
   `build_admin_service` factory (wires every composed engine from a session).
 - The HTTP surface lives in `apps/api/admin.py`; the dashboard in
   `apps/web/teacher.html` + `teacher.js` (Russian UI; one toast error path; 401 →
-  sign out once; non-overlapping live polling that also refreshes the open detail)
-  and the A4 print pages `apps/web/teacher-report.html` (student report) and
+  sign out once; non-overlapping live polling of the current page only; one page per
+  screen, see «Dashboard pages» below) and the A4 print pages `apps/web/teacher-report.html` (student report) and
   `apps/web/teacher-pins.html` (PIN cards).
 - Dashboard verdict UI (`teacher.js`): the results table shows the stored suspicion
   as a chip (ok < 0.3 <= warn < 0.6 <= bad) plus "✍ AI?" when `ai_assist_max` >= 0.6;
@@ -379,6 +392,54 @@ shows them side by side. It owns:
   key `WritingFeatures`). `FLAG_LABELS` must hold a Russian label for EVERY flag
   the integrity / analysis code emits (a test scans the sources); unknown codes
   (Gemini's extras) are shown raw.
+
+## Dashboard pages (hash router in `teacher.js`)
+ONE page is visible at a time (`showPage`; the others get `.hidden`), scroll goes to the
+top on every navigation, and every navigation is a real `<a href>` (Back / Forward,
+reload, middle-click / new tab work; the token lives in `sessionStorage`, so a new tab
+is signed in only when the browser copies it — otherwise it asks for the password once):
+
+| route | page (section) |
+|---|---|
+| `#/` | «Тесты» (`#testsPage`): review queue, bank (see below), import |
+| `#/test/<id>/students` | «Ученики» (`#rosterSection`): add / bulk add, PIN cards, clear locks, «Части теста», «Окно экзамена», PIN alert, roster |
+| `#/test/<id>/results` | «Результаты» (`#resultsSection`): sort / search, CSV, «Дооценить все»; «Подробнее» links to the attempt |
+| `#/test/<id>/attempt/<attemptId>` | «Работа ученика» (`#detailSection`): the whole detail, «← К результатам» |
+| `#/test/<id>/view` | «Просмотр теста» (`#testViewSection`) |
+| `#/test/<id>/edit` | «Редактор» (`#editorSection`, `editor.js`; leaving the page calls `closeEditor`) |
+
+**The bank** (`renderBank`, client-side over the `/tests` list): a toolbar — title search,
+level filter («Все уровни» + levels present), year filter («Все годы» + years present +
+«без года»), sort (по уровню = Pre A1 → A1 → A2 Flyers → A2 Key → B1 → B2 → C1 → C2, IQ
+last; по году = newest first, no year last; по названию) — remembered per viewer in
+`localStorage` (`teacher_bank_view`, every access in try/catch). The year is not a field:
+`testYear` = the first 19xx / 20xx in the title, else in the id. Columns: Тест · Уровень ·
+Год · Статус · menu (phones: one card, level · year · status inside the title cell). Under
+each title: one tag per paper (`paperFor` mirrors `contracts/papers.py paper_for`; IQ →
+«IQ · N субтестов»), «⏱ N мин» (`duration_minutes`), and the window chip only when a
+window is set. ONE «Действия ▾» button per row (`data-act="menu"`, `aria-haspopup` /
+`aria-expanded`) opens its `.row-menu` (`role="menu"`, `position: fixed` placed by JS so the
+table's overflow never clips it; follows its button on scroll / resize): links Ученики
+(`open`) / Результаты / Просмотр / Редактировать (real `<a href>`), then Экспорт JSON,
+Скопировать ссылку для учеников + Снять с публикации (published only), then Удалить. One
+menu open at a time; Esc (focus back to the button), an outside click, Tab or any
+navigation close it; ↑ / ↓ / Home / End move between entries. Nothing matching →
+«Ничего не найдено…». E2E helper: `tests/dashboard_helpers.bank_action(page, id, act)`.
+
+A persistent top bar (title, «Тесты», server clock, «Обновить» / «Выйти») and, on
+test pages, `#testNav`: crumbs «Тесты › <test> › <page>» (attempt: «… › Результаты ›
+<student>»), title + status pill, tabs Ученики · Результаты · Просмотр · Редактировать
+(the attempt page highlights «Результаты») and «Наблюдать вживую». `renderRoute` loads
+the test by id from the bank list (`ensureTest`: the cached `/tests` list, else a fresh
+one — a deep link / reload works); an unknown / deleted id → toast «Тест не найден…» +
+`location.replace("#/")`; a malformed hash → `#/`. A test switch resets the per-test
+state (`resetTestState`: live off, sort / search, papers, tables cleared). `refresh()`
+reloads only what the current page shows (the editor page keeps its state: unsaved edits
+survive). Live polling (`syncLive`): roster on «Ученики», results on «Результаты», the
+open detail on the attempt page, nothing elsewhere. Each route bumps `viewGen`, so a
+late response for the previous page is dropped. Sign-out keeps the hash: signing in
+again lands on the same page. Print pages (`teacher-report.html`, `teacher-pins.html`)
+stay separate windows.
 
 ## Tests
 `tests/test_iq_delivery.py` (teacher part) — the IQ block on the result + printable
@@ -407,7 +468,15 @@ logged), `pin-activity` / `pin-locks/clear` (401 anonymous, 404 unknown test, co
 per student, alert, no PINs, INFO log, the student gets in again), no PIN in the CSV,
 reset drops the sessions but keeps the PIN, the PIN-cards page escapes its values.
 `tests/test_admin_e2e.py` — Playwright (skips without Chromium). Smoke: login
-(wrong password message), link button, the roster's PIN column matches the API,
+(wrong password message), link button, page links (`href`), exactly one page visible,
+crumbs + active tab, the attempt on its own page, its deep link reloaded, Back /
+Forward, «← К результатам», an unknown test id → toast + `#/`; the bank
+(`test_bank_menu_tags_filters_and_sort`, a synthetic `/tests` list): paper tags + minutes,
+no window chip when unrestricted, year column, the three sorts, level / year filters,
+search, «Ничего не найдено», choices kept over a reload, the menu (aria, Esc + focus,
+outside click, one at a time, inside the viewport, export download + a page link from it,
+phone width); the roster's PIN column
+matches the API,
 «Сгенерировать новый PIN» changes it (toast), «Печать PIN-карточек» renders one card per
 student with name + PIN + link, bulk add, sort + search, a 409 surfaced as a
 Russian toast; the XSS test also opens the PIN cards.
@@ -415,9 +484,10 @@ Russian toast; the XSS test also opens the PIN cards.
 lists her as locked with her count (no PIN), «Снять блокировки» toasts and clears it,
 her right PIN works again. XSS: a student really named `<img src=x onerror=…>` plus a payload
 injected into every string of the admin JSON (model id, summary, flags, signals,
-rationale, timeline, devices, prompts, asset ids) executes nothing and adds no
-element / `on*` attribute in the list, the detail, the test review and the print
-report; a re-opened row shows "—" instead of the stale suspicion chip.
+rationale, timeline, devices, prompts, asset ids, a whole injected drawing response)
+executes nothing and adds no element / `on*` attribute in the roster, the list, the
+detail (+ breadcrumbs), the drawing lightbox, the test review, the bank (poisoned `/tests`
+list: titles, tags, level filter, row menu hrefs) and the print report; a re-opened row shows "—" instead of the stale suspicion chip.
 `tests/test_admin_editor.py` — every editor route is teacher-only (401); meta /
 item / section / reorder / add / remove over HTTP; Russian 400 / 404 / 409; the
 published guard + `?force=true`; duplicate → review queue → approve; export JSON

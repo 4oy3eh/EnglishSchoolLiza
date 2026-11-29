@@ -392,7 +392,8 @@ def _dashboard_shows_the_rule_cards(
         page.click("#loginBtn")
         test_row = page.locator(f'#testsTable tr[data-test-id="{SEED_TEST_ID}"]')
         test_row.wait_for()
-        test_row.locator('[data-act="open"]').click()
+        test_row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+        test_row.locator('.row-menu [data-act="results"]').click()
 
         # Results: ranked by the rule-engine suspicion -> the cheat attempt is first.
         cheat_row = page.locator(f'#resultsTable tbody tr[data-attempt="{cheat_attempt}"]')
@@ -441,7 +442,10 @@ def _dashboard_shows_the_rule_cards(
         assert sum("ответ «" in line for line in lines) == fast
         assert "active" in (card.get_attribute("class") or "")
 
-        # The honest attempt: nothing fired, and the page says so.
+        # The honest attempt (back to the results page): nothing fired, and the page
+        # says so.
+        page.go_back()
+        honest_row.wait_for()
         honest_row.locator('[data-act="detail"]').click()
         page.wait_for_function(
             "() => { const s = document.querySelector('#detailBody section.integrity');"

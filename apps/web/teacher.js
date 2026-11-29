@@ -12,8 +12,13 @@
  *   dismissible Russian toast (server `detail` is already Russian); nothing is left
  *   as an unhandled rejection.
  * - A 401 anywhere signs out exactly once and stops live polling.
- * - Live polling never overlaps (in-flight flag), stops on sign-out / test switch,
- *   and refreshes the open attempt detail without losing scroll or open <details>.
+ * - Live polling never overlaps (in-flight flag), polls only what the current page
+ *   shows (roster / results / the open attempt), stops on sign-out / test switch /
+ *   any other page, and refreshes the open attempt without losing scroll or <details>.
+ * - ONE page at a time (hash router, see "pages" below): #/ (tests), and per test
+ *   #/test/<id>/students | results | view | edit, #/test/<id>/attempt/<attemptId>.
+ *   Every navigation is a real link, so Back / Forward, reload and "open in a new
+ *   tab" work; a deep link loads the test by id first.
  * The UI is Russian throughout; identifiers / API stay English.
  */
 "use strict";
@@ -21,9 +26,11 @@
 const TOKEN_KEY = "teacher_token";
 const LIVE_INTERVAL_MS = 5000;
 let token = sessionStorage.getItem(TOKEN_KEY);
-let currentTest = null; // the Test object whose roster/results are open
-let currentAttemptId = null; // the attempt shown in the detail panel
-let viewGen = 0; // bumped on sign-out / test switch: late responses for an old view are dropped
+let currentTest = null; // the Test object of the open test-scoped page
+let currentAttemptId = null; // the attempt shown on the attempt page
+let currentRoute = { page: "tests" }; // parsed location.hash (see parseRoute)
+let lastDetail = null; // the AttemptResult on the attempt page (the lightbox reads it)
+let viewGen = 0; // bumped on sign-out / page switch: late responses for an old view are dropped
 let lastResults = []; // the results rows in the SERVER's order (suspicious-first)
 let lastRoster = [];
 // The open test's Cambridge papers (GET /admin/tests/{id}/papers): [{paper, label,
@@ -271,12 +278,11 @@ function signOut(message) {
   stopLive();
   token = null;
   sessionStorage.removeItem(TOKEN_KEY);
+  closeLightbox();
+  resetTestState();
   currentTest = null;
-  currentAttemptId = null;
-  $("#rosterSection").classList.add("hidden");
-  $("#detailSection").classList.add("hidden");
-  $("#testViewSection").classList.add("hidden");
   if (typeof closeEditor === "function") closeEditor();
+  // The hash stays: after signing in again the teacher lands on the same page.
   $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
   $("#loginErr").textContent = message || "";
@@ -285,19 +291,271 @@ function signOut(message) {
 function showApp() {
   $("#login").classList.add("hidden");
   $("#app").classList.remove("hidden");
-  guard("Не удалось загрузить данные", refresh)();
+  guard("Не удалось загрузить данные", async () => {
+    // The server clock first: the bank's window labels are computed against it.
+    await loadServerTime().catch(() => null);
+    await renderRoute();
+  })();
+}
+
+// -- pages (hash router) ------------------------------------------------------ //
+// One page is visible at a time. Routes:
+//   #/                                 tests: review queue + bank + import
+//   #/test/<id>/students               roster, papers, exam window, PIN alert
+//   #/test/<id>/results                results table, CSV, «Дооценить все»
+//   #/test/<id>/attempt/<attemptId>    one student's work
+//   #/test/<id>/view                   the test with its key
+//   #/test/<id>/edit                   the content editor (editor.js)
+const TEST_PAGES = ["students", "results", "view", "edit"];
+const PAGE_SECTIONS = {
+  tests: "#testsPage",
+  students: "#rosterSection",
+  results: "#resultsSection",
+  attempt: "#detailSection",
+  view: "#testViewSection",
+  edit: "#editorSection",
+};
+const PAGE_TITLES = {
+  students: "Ученики",
+  results: "Результаты",
+  attempt: "Работа ученика",
+  view: "Просмотр теста",
+  edit: "Редактор",
+};
+const LIVE_PAGES = new Set(["students", "results", "attempt"]);
+const enc = (s) => encodeURIComponent(String(s ?? ""));
+const testHref = (testId, page = "students") => `#/test/${enc(testId)}/${page}`;
+const attemptHref = (testId, attemptId) => `#/test/${enc(testId)}/attempt/${enc(attemptId)}`;
+
+function parseRoute(hash = location.hash) {
+  let parts;
+  try {
+    parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  } catch (_) {
+    return { page: "unknown" }; // a malformed %-escape
+  }
+  if (!parts.length || (parts.length === 1 && parts[0] === "tests")) return { page: "tests" };
+  if (parts[0] === "test" && parts[1]) {
+    const testId = parts[1];
+    if (parts.length === 2) return { page: "students", testId };
+    if (parts.length === 3 && TEST_PAGES.includes(parts[2])) return { page: parts[2], testId };
+    if (parts.length === 4 && parts[2] === "attempt") return { page: "attempt", testId, attemptId: parts[3] };
+  }
+  return { page: "unknown" };
+}
+
+function go(hash) {
+  if (location.hash === hash) renderRoute().catch((e) => showError(e, "Не удалось открыть страницу"));
+  else location.hash = hash;
+}
+
+// A test switch: stop live polling for the old one, reset its per-test UI state.
+function resetTestState() {
+  stopLive();
+  currentAttemptId = null;
+  lastDetail = null;
+  activeRuleIndex = null;
+  sortState = { key: null, dir: 1 };
+  const search = $("#resultsSearch");
+  if (search) search.value = "";
+  currentPapers = null;
+  defaultPapers = null;
+  papersEditing = null;
+  papersDraft = null;
+  lastRoster = [];
+  lastResults = [];
+  // Never show the previous test's rows while the new ones load.
+  $("#rosterTable tbody").innerHTML = "";
+  $("#resultsTable tbody").innerHTML = "";
+  $("#pinAlert").classList.add("hidden");
+  $("#detailBody").innerHTML = "";
+}
+
+function showPage(page) {
+  for (const [name, sel] of Object.entries(PAGE_SECTIONS)) {
+    $(sel).classList.toggle("hidden", name !== page);
+  }
+  $("#navTests").classList.toggle("active", page === "tests");
+}
+
+// The test whose page is open: from the cached bank list when it is there, else the
+// list is fetched (a deep link / reload). The route's id stays authoritative.
+let bankTests = null;
+async function ensureTest(testId) {
+  if (currentTest && currentTest.id === testId) return currentTest;
+  let t = (bankTests || []).find((x) => x.id === testId);
+  if (!t) {
+    bankTests = await api("/tests");
+    t = bankTests.find((x) => x.id === testId);
+  }
+  return t || null;
+}
+
+// The crumbs after «Тесты › <test>»: the page, or «Результаты › <student>».
+function navExtra(page) {
+  if (page === "attempt") {
+    const who = lastDetail ? lastDetail.display_name || lastDetail.attempt_id : "Работа ученика";
+    return [{ text: "Результаты", href: testHref(currentTest.id, "results") }, { text: who }];
+  }
+  return [{ text: PAGE_TITLES[page] || "" }];
+}
+
+// Breadcrumbs + title + tabs for a test-scoped page.
+function renderTestNav(page) {
+  const nav = $("#testNav");
+  if (!currentTest || page === "tests") {
+    nav.classList.add("hidden");
+    return;
+  }
+  nav.classList.remove("hidden");
+  const t = currentTest;
+  const crumbs = [
+    { text: "Тесты", href: "#/" },
+    { text: t.title || t.id, href: testHref(t.id, "students") },
+    ...navExtra(page),
+  ];
+  $("#crumbs").innerHTML = crumbs
+    .map((c, i) => {
+      const last = i === crumbs.length - 1;
+      const sep = i ? '<span class="sep" aria-hidden="true">›</span>' : "";
+      return last || !c.href
+        ? `${sep}<span class="current"${last ? ' aria-current="page"' : ""}>${esc(c.text)}</span>`
+        : `${sep}<a href="${esc(c.href)}">${esc(c.text)}</a>`;
+    })
+    .join("");
+  $("#testNavTitle").textContent = `${t.title || t.id} (${levelLabel(t.level)})`;
+  const pill = $("#testNavStatus");
+  pill.className = `pill ${t.status === "published" ? "published" : "draft"}`;
+  pill.textContent = TEST_STATUS[t.status] || t.status;
+  const active = page === "attempt" ? "results" : page;
+  document.querySelectorAll("#testTabs a[data-tab]").forEach((a) => {
+    a.setAttribute("href", testHref(t.id, a.dataset.tab));
+    const on = a.dataset.tab === active;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+}
+
+function setDocTitle(page) {
+  const base = "Кабинет учителя";
+  const what = page === "attempt" && lastDetail ? lastDetail.display_name || PAGE_TITLES.attempt : PAGE_TITLES[page] || "";
+  document.title =
+    page === "tests" || !currentTest
+      ? `Тесты — ${base}`
+      : `${what} — ${currentTest.title || currentTest.id} — ${base}`;
+}
+
+let routeSeq = 0;
+async function renderRoute() {
+  if (!token) return;
+  const r = parseRoute();
+  if (r.page === "unknown") {
+    location.replace("#/");
+    return;
+  }
+  const seq = ++routeSeq;
+  const prev = currentRoute;
+  currentRoute = r;
+  viewGen++; // late responses for the previous page are dropped
+  closeLightbox();
+  closeRowMenu();
+  if (prev.page === "edit" && r.page !== "edit" && typeof closeEditor === "function") closeEditor();
+  if (r.page !== "attempt" || r.attemptId !== currentAttemptId) {
+    currentAttemptId = null;
+    lastDetail = null;
+    activeRuleIndex = null; // another attempt: no rule is highlighted yet
+  }
+  if (r.page === "tests") {
+    if (currentTest) resetTestState();
+    currentTest = null;
+    showPage("tests");
+    renderTestNav("tests");
+    syncLive();
+    setDocTitle("tests");
+    window.scrollTo(0, 0);
+    await Promise.all([loadReview(), loadTests()]);
+    return;
+  }
+  const test = await ensureTest(r.testId);
+  if (seq !== routeSeq) return; // the teacher navigated on meanwhile
+  if (!test) {
+    toast("Тест не найден — возможно, он удалён.", "error", { timeout: 6000 });
+    location.replace("#/");
+    return;
+  }
+  if (!currentTest || currentTest.id !== test.id) resetTestState();
+  currentTest = test;
+  showPage(r.page);
+  window.scrollTo(0, 0);
+  renderTestNav(r.page);
+  setDocTitle(r.page);
+  syncLive();
+  if (r.page === "students") {
+    updateRosterHeader();
+    if (currentPapers == null) await loadPapers();
+    await loadRoster();
+  } else if (r.page === "results") {
+    await loadResults();
+  } else if (r.page === "attempt") {
+    $("#backToResults").setAttribute("href", testHref(test.id, "results"));
+    if (!lastDetail) {
+      $("#detailTitle").textContent = "Работа ученика";
+      $("#detailBody").innerHTML = '<p class="muted">Загрузка…</p>';
+    }
+    await loadDetail(r.attemptId);
+  } else if (r.page === "view") {
+    await viewTest(test.id);
+  } else if (r.page === "edit") {
+    await openEditor(test.id);
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  renderRoute().catch((e) => showError(e, "Не удалось открыть страницу"));
+});
+
+// Re-read the open test (title / status / window) from the bank list. A test that
+// was deleted meanwhile sends the teacher back to the list.
+async function reloadCurrentTest() {
+  if (!currentTest) return true;
+  const id = currentTest.id;
+  bankTests = await api("/tests");
+  const fresh = bankTests.find((t) => t.id === id);
+  if (!currentTest || currentTest.id !== id) return false;
+  if (!fresh) {
+    toast("Тест не найден — возможно, он удалён.", "error", { timeout: 6000 });
+    go("#/");
+    return false;
+  }
+  currentTest = fresh;
+  renderTestNav(currentRoute.page);
+  return true;
+}
+
+// «Обновить» (and every action that changes data): reload what THIS page shows.
+// The editor page keeps its own state — re-rendering it would drop unsaved edits.
+async function refresh() {
+  await loadServerTime().catch(() => null);
+  const page = currentRoute.page;
+  if (page === "tests") {
+    await Promise.all([loadReview(), loadTests()]);
+    return;
+  }
+  if (!(await reloadCurrentTest())) return;
+  if (page === "students") {
+    updateRosterHeader();
+    await loadRoster();
+  } else if (page === "results") {
+    await loadResults();
+  } else if (page === "attempt") {
+    await refreshDetail();
+  } else if (page === "view") {
+    await viewTest(currentTest.id);
+  }
 }
 
 // -- bank + review ----------------------------------------------------------- //
-async function refresh() {
-  // The server clock first: the bank's window labels are computed against it.
-  await loadServerTime().catch(() => null);
-  await Promise.all([loadReview(), loadTests()]);
-  if (currentTest) {
-    await loadRoster();
-    if (currentAttemptId) await refreshDetail();
-  }
-}
 
 async function loadReview() {
   const drafts = await api("/review");
@@ -309,10 +567,10 @@ async function loadReview() {
     tr.innerHTML = `<td>${esc(d.title)}</td><td>${esc(levelLabel(d.level))}</td>
       <td>${esc(d.section_count)}</td><td>${esc(d.item_count)}</td>
       <td><div class="actions">
-        <button data-act="view">Просмотр</button>
+        <a class="btn" data-act="view" href="${esc(testHref(d.test_id, "view"))}">Просмотр</a>
+        <a class="btn" data-act="edit" href="${esc(testHref(d.test_id, "edit"))}">Редактировать</a>
         <button class="primary" data-act="approve">Одобрить и опубликовать</button>
       </div></td>`;
-    tr.querySelector('[data-act="view"]').onclick = guard("Не удалось открыть тест", () => viewTest(d.test_id));
     tr.querySelector('[data-act="approve"]').onclick = guard("Не удалось опубликовать", () => approve(d));
     body.appendChild(tr);
   }
@@ -325,39 +583,14 @@ async function approve(d) {
   await refresh();
 }
 
+// The bank: a toolbar (search, level, year, sort — remembered per viewer), then one
+// compact row per test: the title (a link to «Ученики») with what the test contains
+// (papers / subtests, minutes, the exam window when one is set), level, year, status
+// and ONE «Действия ▾» menu.
 async function loadTests() {
   const tests = await api("/tests");
-  const body = $("#testsTable tbody");
-  body.innerHTML = "";
-  $("#testsEmpty").classList.toggle("hidden", tests.length > 0);
-  for (const t of tests) {
-    const published = t.status === "published";
-    const tr = document.createElement("tr");
-    tr.dataset.testId = t.id;
-    const win = windowLabel(t);
-    tr.innerHTML = `<td>${esc(t.title)}</td><td>${esc(levelLabel(t.level))}</td>
-      <td><span class="pill ${esc(t.status)}">${esc(TEST_STATUS[t.status] || t.status)}</span></td>
-      <td class="win-cell ${esc(win.cls)}">${esc(win.text)}</td>
-      <td><div class="actions">
-        <button data-act="view">Просмотр</button>
-        <button data-act="edit" title="Исправить вопросы, ключи, тексты, картинки и аудио">Редактировать</button>
-        <button data-act="export" title="Скачать тест вместе с ключом ответов (JSON)">Экспорт JSON</button>
-        <button data-act="open">Ученики и результаты</button>
-        ${published ? '<button data-act="link" title="Одна ссылка на тест для всех учеников">Скопировать ссылку для учеников</button>' : ""}
-        ${published ? '<button data-act="unpublish">Снять с публикации</button>' : ""}
-        <button data-act="delete" class="danger">Удалить</button>
-      </div></td>`;
-    tr.querySelector('[data-act="view"]').onclick = guard("Не удалось открыть тест", () => viewTest(t.id));
-    tr.querySelector('[data-act="open"]').onclick = guard("Не удалось открыть результаты", () => openTest(t));
-    tr.querySelector('[data-act="edit"]').onclick = guard("Не удалось открыть редактор", () => openEditor(t.id));
-    tr.querySelector('[data-act="export"]').onclick = guard("Не удалось скачать тест", () => exportTest(t));
-    const link = tr.querySelector('[data-act="link"]');
-    if (link) link.onclick = guard("Не удалось скопировать ссылку", () => copyStudentLink(t));
-    const unpub = tr.querySelector('[data-act="unpublish"]');
-    if (unpub) unpub.onclick = guard("Не удалось снять с публикации", () => unpublishTest(t));
-    tr.querySelector('[data-act="delete"]').onclick = guard("Не удалось удалить тест", () => deleteTest(t));
-    body.appendChild(tr);
-  }
+  bankTests = tests;
+  renderBank();
   // Keep the open test's object (title/status) current.
   if (currentTest) {
     const fresh = tests.find((t) => t.id === currentTest.id);
@@ -367,6 +600,293 @@ async function loadTests() {
     }
   }
 }
+
+// Paper of a section — mirrors contracts/papers.py `paper_for` (IQ = one paper).
+const PAPER_LABELS = {
+  reading_writing: "Reading & Writing",
+  reading: "Reading",
+  reading_use_of_english: "Reading & Use of English",
+  writing: "Writing",
+  listening: "Listening",
+  iq: "IQ test",
+};
+const YLE_A2_LEVELS = new Set(["PRE_A1_STARTERS", "A1_MOVERS", "A2_FLYERS", "A2_KEY"]);
+function paperFor(level, skill) {
+  if (level === "IQ") return "iq";
+  if (skill === "listening") return "listening";
+  if (YLE_A2_LEVELS.has(level)) return "reading_writing";
+  if (skill === "writing") return "writing";
+  if (FIVE_SKILL_LEVELS.has(level)) return "reading_use_of_english";
+  return "reading";
+}
+function testPapers(t) {
+  const out = [];
+  for (const s of t.sections || []) {
+    const p = paperFor(t.level, s.skill);
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+const ruPlural = (n, one, few, many) => {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+};
+
+// Cambridge order, IQ last; an unknown level sits just before IQ.
+const LEVEL_ORDER = ["PRE_A1_STARTERS", "A1_MOVERS", "A2_FLYERS", "A2_KEY", "B1_PRELIMINARY",
+  "B2_FIRST", "C1_ADVANCED", "C2_PROFICIENCY", "IQ"];
+const levelRank = (l) => {
+  const i = LEVEL_ORDER.indexOf(l);
+  return i < 0 ? LEVEL_ORDER.length - 1.5 : i;
+};
+// The year is not a field: the first 19xx / 20xx in the title, else in the id.
+function testYear(t) {
+  for (const s of [t.title, t.id]) {
+    const m = String(s || "").match(/(?:^|[^0-9])((?:19|20)[0-9]{2})(?![0-9])/);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+const BANK_PREFS_KEY = "teacher_bank_view";
+const BANK_SORTS = ["level", "year", "title"];
+let bankPrefs = { q: "", level: "", year: "", sort: "level" };
+try {
+  const saved = JSON.parse(localStorage.getItem(BANK_PREFS_KEY) || "null");
+  if (saved && typeof saved === "object") {
+    bankPrefs = {
+      q: typeof saved.q === "string" ? saved.q : "",
+      level: typeof saved.level === "string" ? saved.level : "",
+      year: typeof saved.year === "string" ? saved.year : "",
+      sort: BANK_SORTS.includes(saved.sort) ? saved.sort : "level",
+    };
+  }
+} catch (_) {
+  /* private window / blocked storage: defaults */
+}
+function saveBankPrefs() {
+  try {
+    localStorage.setItem(BANK_PREFS_KEY, JSON.stringify(bankPrefs));
+  } catch (_) {
+    /* not remembered — fine */
+  }
+}
+
+// Fill a <select> (values are server data: through esc()).
+function fillSelect(sel, options, value) {
+  sel.innerHTML = options
+    .map(([v, label]) => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(label)}</option>`)
+    .join("");
+  sel.value = value;
+}
+
+function renderBankTools(tests) {
+  const levels = [...new Set(tests.map((t) => t.level))].sort((a, b) => levelRank(a) - levelRank(b));
+  if (bankPrefs.level && !levels.includes(bankPrefs.level)) bankPrefs.level = "";
+  fillSelect($("#bankLevel"), [["", "Все уровни"], ...levels.map((l) => [l, levelLabel(l)])], bankPrefs.level);
+  const years = [...new Set(tests.map(testYear).filter((y) => y != null))].sort((a, b) => b - a);
+  const noYear = tests.some((t) => testYear(t) == null);
+  const yearOpts = [["", "Все годы"], ...years.map((y) => [String(y), String(y)])];
+  if (noYear) yearOpts.push(["none", "без года"]);
+  if (bankPrefs.year && !yearOpts.some(([v]) => v === bankPrefs.year)) bankPrefs.year = "";
+  fillSelect($("#bankYear"), yearOpts, bankPrefs.year);
+  $("#bankSort").value = bankPrefs.sort;
+  const search = $("#bankSearch");
+  if (document.activeElement !== search) search.value = bankPrefs.q;
+}
+
+function visibleBank(tests) {
+  const q = bankPrefs.q.trim().toLocaleLowerCase("ru");
+  const rows = tests.filter((t) => {
+    if (q && !String(t.title || "").toLocaleLowerCase("ru").includes(q)) return false;
+    if (bankPrefs.level && t.level !== bankPrefs.level) return false;
+    if (bankPrefs.year) {
+      const y = testYear(t);
+      if (bankPrefs.year === "none" ? y != null : String(y) !== bankPrefs.year) return false;
+    }
+    return true;
+  });
+  const byTitle = (a, b) => String(a.title || "").localeCompare(String(b.title || ""), "ru", { numeric: true });
+  const byYear = (a, b) => (testYear(b) ?? -1) - (testYear(a) ?? -1); // newest first, no year last
+  const byLevel = (a, b) => levelRank(a.level) - levelRank(b.level);
+  const cmp = {
+    level: (a, b) => byLevel(a, b) || byYear(a, b) || byTitle(a, b),
+    year: (a, b) => byYear(a, b) || byLevel(a, b) || byTitle(a, b),
+    title: (a, b) => byTitle(a, b) || byLevel(a, b),
+  }[bankPrefs.sort] || byTitle;
+  return rows.sort(cmp);
+}
+
+// What the test contains: one tag per paper (IQ: subtests), the whole time, and the
+// exam window ONLY when one is set.
+function testMeta(t) {
+  const n = (t.sections || []).length;
+  const tags =
+    t.level === "IQ"
+      ? [`<span class="tag paper">IQ · ${esc(n)} ${ruPlural(n, "субтест", "субтеста", "субтестов")}</span>`]
+      : testPapers(t).map((p) => `<span class="tag paper">${esc(PAPER_LABELS[p] || p)}</span>`);
+  const mins = t.duration_minutes != null
+    ? `<span class="tag mins" title="Время на весь тест">⏱ ${esc(t.duration_minutes)} мин</span>`
+    : "";
+  let win = "";
+  if (t.opens_at || t.closes_at) {
+    const w = windowLabel(t);
+    win = `<span class="chip win-chip ${esc(w.cls)}" title="${esc(
+      "Окно экзамена: когда ученики могут начать этот тест (по часам сервера). " +
+        "Задаётся на странице «Ученики» → «Окно экзамена»."
+    )}">${esc(w.text)}</span>`;
+  }
+  return `<div class="test-meta">${tags.join("")}${mins}${win}</div>`;
+}
+
+function renderBank() {
+  const tests = bankTests || [];
+  closeRowMenu();
+  renderBankTools(tests);
+  const rows = visibleBank(tests);
+  const body = $("#testsTable tbody");
+  body.innerHTML = "";
+  $("#testsEmpty").classList.toggle("hidden", tests.length > 0);
+  $("#bankNoMatch").classList.toggle("hidden", !tests.length || rows.length > 0);
+  $("#bankCount").textContent = tests.length ? `Показано: ${rows.length} из ${tests.length}` : "";
+  rows.forEach((t, i) => {
+    const published = t.status === "published";
+    const year = testYear(t);
+    const tr = document.createElement("tr");
+    tr.dataset.testId = t.id;
+    tr.dataset.level = t.level;
+    tr.dataset.year = year == null ? "" : String(year);
+    const menuId = `bankMenu${i}`;
+    // Page links are real <a href> (middle-click / new tab); actions are buttons.
+    const yearHtml = year == null ? '<span class="muted">без года</span>' : esc(year);
+    const pill = `<span class="pill ${esc(t.status)}">${esc(TEST_STATUS[t.status] || t.status)}</span>`;
+    tr.innerHTML = `<td class="t-title"><a class="test-link" href="${esc(testHref(t.id, "students"))}">${esc(t.title)}</a>
+        ${testMeta(t)}
+        <div class="t-mobile" aria-hidden="true"><span>${esc(levelLabel(t.level))}</span><span>·</span><span>${yearHtml}</span>${pill}</div></td>
+      <td class="t-level">${esc(levelLabel(t.level))}</td>
+      <td class="t-year">${yearHtml}</td>
+      <td class="t-status">${pill}</td>
+      <td class="t-act"><div class="menu-wrap">
+        <button type="button" class="menu-btn" data-act="menu" id="${menuId}Btn" aria-haspopup="menu"
+          aria-expanded="false" aria-controls="${menuId}">Действия ▾</button>
+        <div class="row-menu hidden" role="menu" id="${menuId}" aria-labelledby="${menuId}Btn">
+          <a role="menuitem" data-act="open" href="${esc(testHref(t.id, "students"))}" title="Список учеников, PIN-карточки, части теста, окно экзамена">Ученики</a>
+          <a role="menuitem" data-act="results" href="${esc(testHref(t.id, "results"))}" title="Баллы, анализ честности, работы учеников">Результаты</a>
+          <a role="menuitem" data-act="view" href="${esc(testHref(t.id, "view"))}" title="Весь тест с ключом ответов">Просмотр</a>
+          <a role="menuitem" data-act="edit" href="${esc(testHref(t.id, "edit"))}" title="Исправить вопросы, ключи, тексты, картинки и аудио">Редактировать</a>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" data-act="export" title="Скачать тест вместе с ключом ответов (JSON)">Экспорт JSON</button>
+          ${published ? '<button type="button" role="menuitem" data-act="link" title="Одна ссылка на тест для всех учеников">Скопировать ссылку для учеников</button>' : ""}
+          ${published ? '<button type="button" role="menuitem" data-act="unpublish">Снять с публикации</button>' : ""}
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" data-act="delete" class="danger">Удалить</button>
+        </div></div></td>`;
+    const btn = tr.querySelector('[data-act="menu"]');
+    const menu = tr.querySelector(".row-menu");
+    btn.onclick = () => (openMenu && openMenu.menu === menu ? closeRowMenu() : openRowMenu(btn, menu));
+    btn.onkeydown = (e) => {
+      if (e.key === "ArrowDown" && !(openMenu && openMenu.menu === menu)) {
+        e.preventDefault();
+        openRowMenu(btn, menu);
+      }
+    };
+    // Every entry closes the menu first (a confirm() must not sit on top of it).
+    const act = (sel, context, fn) => {
+      const el = tr.querySelector(sel);
+      if (el) {
+        el.onclick = () => {
+          closeRowMenu();
+          guard(context, fn)();
+        };
+      }
+    };
+    act('[data-act="export"]', "Не удалось скачать тест", () => exportTest(t));
+    act('[data-act="link"]', "Не удалось скопировать ссылку", () => copyStudentLink(t));
+    act('[data-act="unpublish"]', "Не удалось снять с публикации", () => unpublishTest(t));
+    act('[data-act="delete"]', "Не удалось удалить тест", () => deleteTest(t));
+    tr.querySelectorAll("a[role=menuitem]").forEach((a) => a.addEventListener("click", () => closeRowMenu()));
+    body.appendChild(tr);
+  });
+}
+
+// -- the row actions menu: one open at a time, never clipped (position: fixed) ---- //
+let openMenu = null; // { btn, menu }
+
+function menuItems(menu) {
+  return [...menu.querySelectorAll('[role="menuitem"]')];
+}
+
+function placeRowMenu(btn, menu) {
+  const r = btn.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(8, Math.min(r.right - mw, vw - mw - 8));
+  let top = r.bottom + 4;
+  if (top + mh > vh - 8 && r.top - mh - 4 >= 8) top = r.top - mh - 4; // no room below: above
+  top = Math.max(8, Math.min(top, vh - mh - 8));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function openRowMenu(btn, menu) {
+  closeRowMenu();
+  menu.classList.remove("hidden");
+  btn.setAttribute("aria-expanded", "true");
+  openMenu = { btn, menu };
+  placeRowMenu(btn, menu);
+  const first = menuItems(menu)[0];
+  if (first) first.focus({ preventScroll: true });
+}
+
+function closeRowMenu({ focus = false } = {}) {
+  if (!openMenu) return;
+  const { btn, menu } = openMenu;
+  openMenu = null;
+  menu.classList.add("hidden");
+  btn.setAttribute("aria-expanded", "false");
+  if (focus && document.contains(btn)) btn.focus({ preventScroll: true });
+}
+
+document.addEventListener("click", (e) => {
+  if (!openMenu) return;
+  if (openMenu.menu.contains(e.target) || openMenu.btn.contains(e.target)) return;
+  closeRowMenu(); // a click anywhere else
+});
+document.addEventListener("keydown", (e) => {
+  if (!openMenu) return;
+  const items = menuItems(openMenu.menu);
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeRowMenu({ focus: true });
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const n = items.length;
+    const next = e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n;
+    items[i < 0 ? 0 : next].focus();
+  } else if (e.key === "Home" || e.key === "End") {
+    e.preventDefault();
+    items[e.key === "Home" ? 0 : items.length - 1].focus();
+  } else if (e.key === "Tab") {
+    closeRowMenu();
+  }
+});
+// The menu is fixed to the viewport: on a scroll / resize it follows its button,
+// and closes once the button has left the screen.
+function followRowMenu(e) {
+  if (!openMenu || (e && e.target instanceof Node && openMenu.menu.contains(e.target))) return;
+  const r = openMenu.btn.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > window.innerHeight || !r.width) closeRowMenu();
+  else placeRowMenu(openMenu.btn, openMenu.menu);
+}
+window.addEventListener("resize", followRowMenu);
+window.addEventListener("scroll", followRowMenu, true);
 
 // -- JSON export / import (the "no Python per test" path) -------------------- //
 async function exportTest(t) {
@@ -485,20 +1005,21 @@ async function deleteTest(t) {
   // (409) and the toast explains it — nothing is wiped behind the teacher's back.
   await api(`/tests/${encodeURIComponent(t.id)}${force ? "?force=true" : ""}`, { method: "DELETE" });
   toast(`Тест «${t.title}» удалён.`, "ok");
-  if (currentTest && currentTest.id === t.id) closeTest();
-  $("#testViewSection").classList.add("hidden");
-  if (typeof closeEditor === "function" && editorTest && editorTest.id === t.id) closeEditor();
+  if (currentTest && currentTest.id === t.id) {
+    resetTestState();
+    currentTest = null;
+  }
   await refresh();
 }
 
 // -- test review (vet the composition, with the answer key) ------------------ //
 async function viewTest(testId) {
+  const gen = viewGen;
   const t = await api(`/tests/${encodeURIComponent(testId)}`);
+  if (gen !== viewGen) return; // the teacher left the page meanwhile
   $("#testViewTitle").textContent =
     `${t.title} (${levelLabel(t.level)}, ${TEST_STATUS[t.status] || t.status}, ${t.duration_minutes} мин)`;
-  $("#testViewSection").classList.remove("hidden");
   $("#testViewBody").innerHTML = t.sections.map((s) => renderSectionReview(s, t.level)).join("");
-  $("#testViewSection").scrollIntoView({ behavior: "smooth" });
 }
 
 function renderSectionReview(sec, level) {
@@ -593,7 +1114,6 @@ function renderItemReview(it, level) {
 // -- roster + results -------------------------------------------------------- //
 function updateRosterHeader() {
   if (!currentTest) return;
-  $("#rosterTitle").textContent = `${currentTest.title} (${levelLabel(currentTest.level)})`;
   $("#copyLinkBtn").classList.toggle("hidden", currentTest.status !== "published");
   // IQ tests: a birth date per student (norms by age; teacher-only data).
   const iqTest = isIQTest();
@@ -681,9 +1201,9 @@ function fillWindowForm({ force = false } = {}) {
 
 async function applyWindow(updated, message) {
   currentTest = updated;
+  if (bankTests) bankTests = bankTests.map((t) => (t.id === updated.id ? updated : t));
   fillWindowForm({ force: true });
   toast(message, "ok");
-  await loadTests();
 }
 
 async function saveWindow() {
@@ -723,57 +1243,32 @@ async function closeWindowNow() {
   await applyWindow(t, "Тест закрыт: новые работы начать нельзя.");
 }
 
-async function openTest(test) {
-  if (!currentTest || currentTest.id !== test.id) {
-    // Switching tests: stop live polling for the old one, drop its in-flight
-    // responses (viewGen), reset sort/search and close the old detail.
-    stopLive();
-    viewGen++;
-    currentAttemptId = null;
-    sortState = { key: null, dir: 1 };
-    $("#resultsSearch").value = "";
-    $("#detailSection").classList.add("hidden");
-  }
-  if (!currentTest || currentTest.id !== test.id) {
-    currentPapers = null;
-    defaultPapers = null;
-    papersEditing = null;
-    papersDraft = null;
-  }
-  currentTest = test;
-  updateRosterHeader();
-  $("#rosterSection").classList.remove("hidden");
-  await loadPapers();
-  await loadRoster();
-  $("#rosterSection").scrollIntoView({ behavior: "smooth" });
-}
-
-function closeTest() {
-  stopLive();
-  viewGen++;
-  currentTest = null;
-  currentAttemptId = null;
-  $("#rosterSection").classList.add("hidden");
-  $("#detailSection").classList.add("hidden");
-}
-
+// The «Ученики» page: roster + the wrong-PIN monitor.
 async function loadRoster() {
   if (!currentTest) return;
   const testId = currentTest.id;
   const gen = viewGen;
-  const [roster, results, pinActivity] = await Promise.all([
+  const [roster, pinActivity] = await Promise.all([
     api(`/tests/${encodeURIComponent(testId)}/roster`),
-    api(`/tests/${encodeURIComponent(testId)}/results`),
     // The wrong-PIN monitor is advisory: a failure here must not hide the roster.
     api(`/tests/${encodeURIComponent(testId)}/pin-activity`).catch(() => null),
   ]);
   if (gen !== viewGen || !currentTest || currentTest.id !== testId) return; // stale view
   lastRoster = roster;
-  lastResults = results;
   renderPinActivity(pinActivity);
   // Live refresh never yanks a half-typed birth date away.
   const typing = document.activeElement && document.activeElement.matches("#rosterTable input[data-birth]");
   if (!typing) renderRoster(roster);
+}
+
+// The «Результаты» page: one row per attempt, in the server's suspicious-first order.
+async function loadResults() {
+  if (!currentTest) return;
+  const testId = currentTest.id;
+  const gen = viewGen;
+  const results = await api(`/tests/${encodeURIComponent(testId)}/results`);
+  if (gen !== viewGen || !currentTest || currentTest.id !== testId) return; // stale view
+  lastResults = results;
   renderResults();
   const missing = results.filter(
     (o) => o.report_status === "failed" || o.report_status === "missing"
@@ -1001,9 +1496,8 @@ async function saveBirthDate(r, value) {
     "ok",
     { timeout: 2500 }
   );
+  // The IQ block of the result is recomputed by the server on every read.
   await loadRoster();
-  // The IQ block of an open result is recomputed by the server on every read.
-  if (currentAttemptId && r.attempt_id === currentAttemptId) await refreshDetail();
 }
 
 function wireBirthCell(tr, r) {
@@ -1180,10 +1674,9 @@ function renderResults() {
       <td>${esc(o.event_count)}</td>
       <td class="hist">${o.submitted_at ? esc(fmtDateTime(o.submitted_at)) : "—"}</td>
       <td><div class="actions">
-        <button data-act="detail">Подробнее</button>
+        <a class="btn" data-act="detail" href="${esc(attemptHref(currentTest.id, o.attempt_id))}" title="Работа ученика на отдельной странице">Подробнее</a>
         ${finished && !reopened ? '<button data-act="print" title="Отчёт для ученика/родителей (без данных о списывании)">Печать отчёта</button>' : ""}
       </div></td>`;
-    tr.querySelector('[data-act="detail"]').onclick = guard("Не удалось открыть работу", () => loadDetail(o.attempt_id));
     const pr = tr.querySelector('[data-act="print"]');
     if (pr) pr.onclick = () => openPrintReport(o.attempt_id);
     const rg = tr.querySelector('[data-act="regrade"]');
@@ -1254,7 +1747,7 @@ async function regradeRow(btn, attemptId) {
     await api(`/results/${encodeURIComponent(attemptId)}/regrade`, { method: "POST" });
     toast("Работа переоценена.", "ok");
   } finally {
-    await loadRoster();
+    await loadResults();
   }
 }
 
@@ -1271,7 +1764,7 @@ async function finalizeMissing() {
   } finally {
     btn.disabled = false;
     btn.textContent = label;
-    await loadRoster();
+    await loadResults();
   }
 }
 
@@ -1301,11 +1794,18 @@ function openPrintReport(attemptId) {
 async function loadDetail(attemptId) {
   currentAttemptId = attemptId;
   const gen = viewGen;
-  const d = await api(`/results/${encodeURIComponent(attemptId)}`);
+  let d;
+  try {
+    d = await api(`/results/${encodeURIComponent(attemptId)}`);
+  } catch (e) {
+    if (gen === viewGen && e.status === 404) {
+      $("#detailBody").innerHTML =
+        '<p class="notice">Работа не найдена — возможно, её сбросили или ученика удалили из списка.</p>';
+    }
+    throw e;
+  }
   if (gen !== viewGen || currentAttemptId !== attemptId) return;
-  activeRuleIndex = null; // another attempt: no rule is highlighted yet
   renderDetail(d);
-  $("#detailSection").scrollIntoView({ behavior: "smooth" });
 }
 
 // Refresh the open detail in place (Refresh button / live mode): keeps the scroll
@@ -1330,7 +1830,13 @@ function renderDetail(d, { preserve = false } = {}) {
   const open = new Set(
     preserve ? [...body.querySelectorAll("details[data-key]")].filter((x) => x.open).map((x) => x.dataset.key) : []
   );
-  $("#detailSection").classList.remove("hidden");
+  const renamed = !lastDetail || lastDetail.display_name !== d.display_name;
+  lastDetail = d;
+  $("#detailTitle").textContent = `Работа ученика — ${d.display_name || d.attempt_id}`;
+  if (renamed && currentTest) {
+    renderTestNav("attempt");
+    setDocTitle("attempt");
+  }
   const reopened = d.report_status === "reopened";
   body.innerHTML = `
     <p><strong>${esc(d.display_name || d.attempt_id)}</strong>
@@ -1363,6 +1869,8 @@ function renderDetail(d, { preserve = false } = {}) {
   wireGrading();
   wireDrawingTargets();
   wireEvidence();
+  // An open lightbox follows the fresh data (an override, a live refresh).
+  if (lightboxItemId) renderLightbox();
   const rb = $("#regradeBtn");
   if (rb) rb.onclick = guard("Не удалось переоценить", () => regrade(rb.dataset.attempt));
   const pb = $("#printBtn");
@@ -1678,7 +2186,6 @@ async function regrade(attemptId) {
     const d = await api(`/results/${encodeURIComponent(attemptId)}/regrade`, { method: "POST" });
     if (currentAttemptId === attemptId) renderDetail(d, { preserve: true });
     toast("Работа переоценена.", "ok");
-    await loadRoster();
   } finally {
     const b = $("#regradeBtn");
     if (b) { b.disabled = false; b.textContent = "Переоценить"; }
@@ -1792,8 +2299,15 @@ function renderIQ(iq) {
   </section>`;
 }
 
-// -- drawings (IQ): the student's strokes over the picture + the target ----------- //
-let showDrawingTargets = false; // survives the live re-render
+// -- drawings (IQ): the student's strokes next to the reference (target) ---------- //
+// Every drawing is shown twice, side by side: «Ответ ученика» (the picture + the
+// student's ink, the reference can be laid over it) and «Эталон» (the picture + the
+// target zones / lines only). A click on either opens the lightbox: both large, the
+// overlay toggle, the grader's note / confidence and the ✓ / ✗ override.
+let showDrawingTargets = false; // «наложить эталон» in the drawings section (survives the live re-render)
+let lightboxItemId = null; // the drawing open in the lightbox
+let lightboxOverlay = false; // «наложить эталон» inside the lightbox
+let lightboxOpener = null; // focus goes back here when the lightbox closes
 const svgNum = (x) => {
   const n = Number(x);
   return Number.isFinite(n) ? Math.round(n * 10) / 10 : 0;
@@ -1828,11 +2342,10 @@ function drawingTargetSVG(dr, w, h) {
   );
 }
 
-function drawingSVG(dr) {
-  const w = svgNum(dr.w) || 1;
-  const h = svgNum(dr.h) || 1;
+// The student's strokes (canvas px; one point = a dot).
+function drawingInkSVG(dr, w, h) {
   const sw = svgNum(Math.max(w, h) / 150);
-  const lines = (dr.strokes || [])
+  return (dr.strokes || [])
     .map((st) => {
       const pts = st.map((p) => `${svgNum(p[0])},${svgNum(p[1])}`).join(" ");
       return st.length === 1
@@ -1840,10 +2353,78 @@ function drawingSVG(dr) {
         : `<polyline points="${pts}" fill="none" stroke="#c2410c" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
     })
     .join("");
-  return `<svg class="dr-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Рисунок ученика">
-    <image href="${assetUrl(dr.asset_id)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none"/>
-    <g class="dr-target">${drawingTargetSVG(dr, w, h)}</g>
-    <g class="dr-ink">${lines}</g></svg>`;
+}
+
+// One figure: the picture (<img>, it sets the aspect ratio) + an SVG overlay in the
+// runner's canvas pixels (the canvas covered the picture exactly). `ink` = the
+// student's strokes, `target` = the reference layer (in a student view it shows only
+// inside a `.dr-wrap.show-target`). A blank answer carries no canvas size: the
+// overlay then uses a nominal 1000 × 1000 box stretched over the picture.
+function drawingSVG(dr, { ink = true, target = true } = {}) {
+  const sized = Number(dr.w) > 1 && Number(dr.h) > 1;
+  const w = sized ? svgNum(dr.w) : 1000;
+  const h = sized ? svgNum(dr.h) : 1000;
+  const ratio = sized ? ` style="aspect-ratio: ${esc(w)} / ${esc(h)}"` : "";
+  return `<span class="dr-fig"${ratio}><img src="${assetUrl(dr.asset_id)}" alt="" loading="lazy" />` +
+    `<svg class="dr-svg" viewBox="0 0 ${esc(w)} ${esc(h)}" preserveAspectRatio="none" role="img" aria-label="${ink ? "Рисунок ученика" : "Эталон"}">` +
+    (target ? `<g class="dr-target">${drawingTargetSVG(dr, w, h)}</g>` : "") +
+    (ink ? `<g class="dr-ink">${drawingInkSVG(dr, w, h)}</g>` : "") +
+    "</svg></span>";
+}
+
+function drawingHasTarget(dr) {
+  const t = dr.target;
+  if (!t) return false;
+  return t.mode === "region" ? (t.zones || []).length > 0 : (t.segments || []).length > 0 && !!(t.square || dr.square);
+}
+
+// What the green layer means (the teacher compares by eye).
+function drawingTargetCaption(dr) {
+  const t = dr.target;
+  if (!drawingHasTarget(dr)) return "Эталон не задан — оцените вручную.";
+  if (t.mode === "region") return "Зелёные зоны — где должен быть рисунок.";
+  return "Зелёные линии — как разделить квадрат." +
+    (t.allow_transforms === false ? "" : " Засчитывается и повёрнутый / зеркальный вариант.");
+}
+
+// A clickable figure (student or reference) that opens the lightbox.
+function drawingZoom(r, kind) {
+  const dr = r.drawing;
+  const student = kind === "student";
+  if (!student && !drawingHasTarget(dr)) return '<span class="muted">эталон не задан</span>';
+  return `<button type="button" class="dr-zoom" data-dr-open="${esc(r.item_id)}"
+      title="Открыть крупно: ответ ученика рядом с эталоном"
+      aria-label="${student ? "Открыть крупно: ответ ученика" : "Открыть крупно: эталон"}">${
+    student ? drawingSVG(dr) : drawingSVG(dr, { ink: false })
+  }</button>`;
+}
+
+function drawingStudentView(r, { thumb = false } = {}) {
+  return `<div class="dr-wrap dr-student${thumb ? " dr-thumb" : ""}${showDrawingTargets ? " show-target" : ""}">${drawingZoom(r, "student")}</div>`;
+}
+
+function drawingRefView(r, { thumb = false } = {}) {
+  return `<div class="dr-ref${thumb ? " dr-thumb" : ""}">${drawingZoom(r, "ref")}</div>`;
+}
+
+function drawingVerdict(r) {
+  return r.manual
+    ? `<span class="ok">оценено учителем: ${esc(r.awarded)} / ${esc(r.max_points)}</span>`
+    : r.is_correct
+      ? '<span class="ok">✓ автоматически: верно</span>'
+      : '<span class="bad">✗ автоматически: неверно</span>';
+}
+
+function drawingNotes(dr) {
+  return (dr.unreadable ? '<p class="bad">Рисунок не читается (повреждённые данные) — оцените вручную.</p>' : "") +
+    (dr.strokes && dr.strokes.length ? "" : '<p class="muted">— ничего не нарисовано —</p>');
+}
+
+function drawingOverride(r) {
+  return `Исправить:
+    <button data-grade data-item="${esc(r.item_id)}" data-awarded="${esc(r.max_points)}" title="Засчитать">✓ засчитать</button>
+    <button data-grade data-item="${esc(r.item_id)}" data-awarded="0" title="Не засчитывать">✗ не засчитывать</button>
+    ${r.manual ? '<span class="ok">вручную</span>' : ""}`;
 }
 
 function renderDrawings(responses) {
@@ -1852,29 +2433,27 @@ function renderDrawings(responses) {
   const cards = ds
     .map((r) => {
       const dr = r.drawing;
-      const verdict = r.manual
-        ? `<span class="ok">оценено учителем: ${esc(r.awarded)} / ${esc(r.max_points)}</span>`
-        : r.is_correct
-          ? '<span class="ok">✓ автоматически: верно</span>'
-          : '<span class="bad">✗ автоматически: неверно</span>';
       return `<div class="dr-card" data-drawing="${esc(r.item_id)}">
         <h3>${esc(r.section_title || "")} — ${esc(r.prompt)} <span class="tag">${esc(r.item_id)}</span></h3>
-        <div class="dr-wrap${showDrawingTargets ? " show-target" : ""}">${drawingSVG(dr)}</div>
-        ${dr.unreadable ? '<p class="bad">Рисунок не читается (повреждённые данные) — оцените вручную.</p>' : ""}
-        ${dr.strokes && dr.strokes.length ? "" : '<p class="muted">— ничего не нарисовано —</p>'}
-        <div class="row" style="margin-top:6px">${verdict}
+        <div class="dr-pair">
+          <figure class="dr-col-student"><figcaption>Ответ ученика</figcaption>${drawingStudentView(r)}</figure>
+          <figure class="dr-col-ref"><figcaption>Эталон</figcaption>${drawingRefView(r)}
+            <div class="hist dr-ref-cap">${esc(drawingTargetCaption(dr))}</div></figure>
+        </div>
+        ${drawingNotes(dr)}
+        <div class="row wrap" style="margin-top:6px">${drawingVerdict(r)}
           ${r.needs_review ? '<span class="pill draft">нужна проверка</span>' : ""}</div>
         ${r.note ? `<div class="hist">${esc(r.note)}</div>` : ""}
-        <div class="row" style="margin-top:6px">Исправить:
-          <button data-grade data-item="${esc(r.item_id)}" data-awarded="${esc(r.max_points)}" title="Засчитать">✓ засчитать</button>
-          <button data-grade data-item="${esc(r.item_id)}" data-awarded="0" title="Не засчитывать">✗ не засчитывать</button>
-          ${r.manual ? '<span class="ok">вручную</span>' : ""}</div>
+        <div class="row wrap" style="margin-top:6px">${drawingOverride(r)}</div>
       </div>`;
     })
     .join("");
   return `<h2 style="margin-top:16px">Рисунки — проверить</h2>
-    <label class="muted"><input type="checkbox" id="drTargetToggle" ${showDrawingTargets ? "checked" : ""}/>
-      показать эталон (зоны / линии ключа)</label>${cards}`;
+    <div class="row wrap" style="margin-bottom:8px">
+      <label class="muted"><input type="checkbox" id="drTargetToggle" ${showDrawingTargets ? "checked" : ""}/>
+        наложить эталон на ответ ученика</label>
+      <span class="hist">Нажмите на рисунок, чтобы открыть его крупно рядом с эталоном.</span>
+    </div>${cards}`;
 }
 
 function wireDrawingTargets() {
@@ -1882,8 +2461,73 @@ function wireDrawingTargets() {
   if (!box) return;
   box.onchange = () => {
     showDrawingTargets = box.checked;
-    document.querySelectorAll("#detailBody .dr-wrap").forEach((w) => w.classList.toggle("show-target", showDrawingTargets));
+    document.querySelectorAll("#detailBody .dr-student").forEach((w) => w.classList.toggle("show-target", showDrawingTargets));
   };
+}
+
+// -- the lightbox: one drawing, large, student vs reference ---------------------- //
+function openLightbox(itemId, opener) {
+  lightboxItemId = itemId;
+  lightboxOpener = opener || null;
+  renderLightbox();
+  if (!lightboxItemId) return; // not a drawing of this attempt
+  $("#lightbox").classList.remove("hidden");
+  document.body.classList.add("lb-open");
+  $("#lbClose").focus();
+}
+
+function closeLightbox() {
+  if (!lightboxItemId) return;
+  const itemId = lightboxItemId;
+  lightboxItemId = null;
+  $("#lightbox").classList.add("hidden");
+  $("#lbBody").innerHTML = "";
+  document.body.classList.remove("lb-open");
+  // Back to the figure that opened it (re-rendered meanwhile? its fresh twin).
+  let back = lightboxOpener;
+  lightboxOpener = null;
+  if (!back || !document.contains(back)) {
+    back = $(`#detailBody [data-dr-open="${CSS.escape(String(itemId))}"]`);
+  }
+  if (back && !$("#detailSection").classList.contains("hidden")) back.focus();
+}
+
+function renderLightbox() {
+  const r = lastDetail && (lastDetail.responses || []).find((x) => x.item_id === lightboxItemId && x.drawing);
+  if (!r) {
+    closeLightbox();
+    return;
+  }
+  const dr = r.drawing;
+  $("#lbTitle").textContent = `${r.section_title ? `${r.section_title} — ` : ""}${r.prompt || ""}`;
+  $("#lbBody").innerHTML = `
+    <div class="lb-pair">
+      <figure class="lb-fig lb-student"><figcaption>Ответ ученика</figcaption>
+        <div class="dr-wrap${lightboxOverlay ? " show-target" : ""}">${drawingSVG(dr)}</div>
+        ${drawingNotes(dr)}
+      </figure>
+      <figure class="lb-fig lb-ref"><figcaption>Эталон</figcaption>
+        ${drawingHasTarget(dr) ? `<div class="dr-ref">${drawingSVG(dr, { ink: false })}</div>` : ""}
+        <div class="hist dr-ref-cap">${esc(drawingTargetCaption(dr))}</div>
+      </figure>
+    </div>
+    <div class="lb-tools">
+      <label><input type="checkbox" id="lbOverlay" ${lightboxOverlay ? "checked" : ""} ${drawingHasTarget(dr) ? "" : "disabled"}/>
+        наложить эталон на ответ ученика</label>
+      <span class="muted">Баллы: ${esc(r.awarded)} / ${esc(r.max_points)}</span>
+    </div>
+    <div class="row wrap" style="margin-top:8px">${drawingVerdict(r)}
+      ${r.needs_review ? '<span class="pill draft">нужна проверка</span>' : ""}</div>
+    ${r.note ? `<div class="hist lb-note">${esc(r.note)}</div>` : ""}
+    <div class="row wrap lb-grade" style="margin-top:8px">${drawingOverride(r)}</div>`;
+  const overlay = $("#lbOverlay");
+  overlay.onchange = () => {
+    lightboxOverlay = overlay.checked;
+    $("#lbBody .lb-student .dr-wrap").classList.toggle("show-target", lightboxOverlay);
+  };
+  $("#lbBody").querySelectorAll("[data-grade]").forEach((b) => {
+    b.onclick = guard("Не удалось сохранить оценку", () => gradeItem(b.dataset.item, Number(b.dataset.awarded)));
+  });
 }
 
 async function gradeItem(itemId, awarded) {
@@ -1892,11 +2536,11 @@ async function gradeItem(itemId, awarded) {
     method: "PUT",
     body: { awarded },
   });
-  // Re-render in place: the teacher stays where they were on the page.
+  // Re-render in place: the teacher stays where they were on the page (an open
+  // lightbox is redrawn from the fresh result). The results page reloads its rows
+  // whenever it is opened, so the merged score is never stale there.
   if (currentAttemptId === attemptId) renderDetail(d, { preserve: true });
   toast("Оценка сохранена.", "ok", { timeout: 2000 });
-  // The results table shows the merged score — keep it in step with the mark.
-  await loadRoster();
 }
 
 function wireGrading() {
@@ -1961,7 +2605,7 @@ function renderBreakdown(responses) {
         ? '<span class="bad">✗</span>'
         : '<span class="muted">—</span>';
     const student = r.drawing
-      ? `<div class="dr-wrap dr-thumb${showDrawingTargets ? " show-target" : ""}">${drawingSVG(r.drawing)}</div>`
+      ? drawingStudentView(r, { thumb: true })
       : r.item_type === "open_writing"
         ? (r.writing_text
             ? `<div class="writing">${esc(r.writing_text)}</div>`
@@ -1969,7 +2613,12 @@ function renderBreakdown(responses) {
         : r.student_answer
         ? esc(r.student_answer)
         : '<span class="muted">— нет ответа —</span>';
-    const correct = r.correct_answer ? esc(r.correct_answer) : '<span class="muted">вручную / ИИ</span>';
+    // A drawing's reference is a picture: the target zones / lines, no student ink.
+    const correct = r.drawing
+      ? drawingRefView(r, { thumb: true })
+      : r.correct_answer
+      ? esc(r.correct_answer)
+      : '<span class="muted">вручную / ИИ</span>';
     const note = r.note ? `<div class="hist">${esc(r.note)}</div>` : "";
     const hist =
       r.history && r.history.length > 1
@@ -2094,7 +2743,6 @@ async function reopenAttempt(r) {
     "ok"
   );
   await loadRoster();
-  if (currentAttemptId && currentAttemptId === r.attempt_id) await refreshDetail();
 }
 
 async function resetAttempt(r) {
@@ -2102,10 +2750,6 @@ async function resetAttempt(r) {
     return;
   }
   await api(`/roster/${encodeURIComponent(r.roster_entry_id)}/reset`, { method: "POST" });
-  if (currentAttemptId && currentAttemptId === r.attempt_id) {
-    currentAttemptId = null;
-    $("#detailSection").classList.add("hidden");
-  }
   toast(`Работа «${r.display_name}» сброшена.`, "ok");
   await loadRoster();
 }
@@ -2139,24 +2783,26 @@ async function removeStudent(r) {
     return;
   }
   await api(`/roster/${encodeURIComponent(r.roster_entry_id)}`, { method: "DELETE" });
-  if (currentAttemptId && currentAttemptId === r.attempt_id) {
-    currentAttemptId = null;
-    $("#detailSection").classList.add("hidden");
-  }
   toast(`«${r.display_name}» удалён(а) из списка.`, "ok");
   await loadRoster();
 }
 
-// -- live monitoring (auto-refresh roster + results + the open detail) ----------- //
+// -- live monitoring: polls ONLY what the current page shows --------------------- //
+// «Наблюдать вживую» is one switch per open test; it polls the roster on «Ученики»,
+// the results on «Результаты» and the open work on the attempt page, and nothing
+// on the other pages (the timer is stopped there, and on a test switch / sign-out).
 let liveTimer = null;
+let liveWanted = false;
 let pollInFlight = false;
 
 async function liveTick() {
   if (pollInFlight || !token || !currentTest) return; // never overlap a slow poll
   pollInFlight = true;
   try {
-    await loadRoster();
-    if (currentAttemptId) await refreshDetail();
+    const page = currentRoute.page;
+    if (page === "students") await loadRoster();
+    else if (page === "results") await loadResults();
+    else if (page === "attempt") await refreshDetail();
   } catch (e) {
     showError(e, "Обновление вживую");
   } finally {
@@ -2164,17 +2810,29 @@ async function liveTick() {
   }
 }
 
+// Start / stop the timer to match the switch AND the page.
+function syncLive() {
+  const pollable = !!token && !!currentTest && LIVE_PAGES.has(currentRoute.page);
+  if (liveWanted && pollable) {
+    if (!liveTimer) liveTimer = setInterval(liveTick, LIVE_INTERVAL_MS);
+  } else if (liveTimer) {
+    clearInterval(liveTimer);
+    liveTimer = null;
+  }
+  const box = $("#liveToggle");
+  if (box) box.checked = liveWanted;
+  const holder = $("#liveBox");
+  if (holder) holder.classList.toggle("hidden", !pollable);
+}
+
 function startLive() {
-  stopLive();
-  liveTimer = setInterval(liveTick, LIVE_INTERVAL_MS);
-  $("#liveToggle").checked = true;
+  liveWanted = true;
+  syncLive();
 }
 
 function stopLive() {
-  if (liveTimer) clearInterval(liveTimer);
-  liveTimer = null;
-  const box = $("#liveToggle");
-  if (box) box.checked = false;
+  liveWanted = false;
+  syncLive();
 }
 
 function toggleLive() {
@@ -2205,6 +2863,19 @@ $("#bulkToggleBtn").onclick = () => {
 };
 $("#bulkAddBtn").onclick = guard("Не удалось добавить учеников", addStudentsBulk);
 $("#papersApplyAllBtn").onclick = guard("Не удалось изменить части", applyPapersToClass);
+// Bank toolbar: every choice is remembered for this viewer (localStorage).
+$("#bankSearch").addEventListener("input", () => {
+  bankPrefs.q = $("#bankSearch").value;
+  saveBankPrefs();
+  renderBank();
+});
+for (const [sel, key] of [["#bankLevel", "level"], ["#bankYear", "year"], ["#bankSort", "sort"]]) {
+  $(sel).addEventListener("change", () => {
+    bankPrefs[key] = $(sel).value;
+    saveBankPrefs();
+    renderBank();
+  });
+}
 $("#importToggleBtn").onclick = () => $("#importBox").classList.toggle("hidden");
 $("#importBtn").onclick = guard("Не удалось импортировать тест", importTest);
 $("#copyLinkBtn").onclick = guard("Не удалось скопировать ссылку", () => currentTest && copyStudentLink(currentTest));
@@ -2220,6 +2891,22 @@ $("#csvBtn").onclick = guard("Не удалось скачать CSV", downloadC
 $("#resultsSearch").addEventListener("input", renderResults);
 document.querySelectorAll("#resultsTable th.sortable").forEach((th) => {
   th.onclick = () => onSortClick(th.dataset.sort);
+});
+// Drawings: a click on a figure (the drawings section or the breakdown) opens the
+// lightbox; Esc / a click outside the panel / × close it.
+$("#detailBody").addEventListener("click", (e) => {
+  const fig = e.target.closest("[data-dr-open]");
+  if (fig) openLightbox(fig.getAttribute("data-dr-open"), fig);
+});
+$("#lbClose").onclick = () => closeLightbox();
+$("#lightbox").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeLightbox();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && lightboxItemId) {
+    e.preventDefault();
+    closeLightbox();
+  }
 });
 
 if (token) showApp();

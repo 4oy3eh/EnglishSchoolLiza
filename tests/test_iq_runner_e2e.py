@@ -13,8 +13,10 @@ seeded demo test, then drives the real pages:
   then it disappears and the recall items load -> the subtest expires by itself
   -> the runner submits after the last subtest;
 * teacher: birth date set in the roster, the IQ block on the result card (age,
-  composites, overall, disclaimer), the drawings with the target overlay toggle,
-  an override of a drawing changes the IQ, and the printable report shows it;
+  composites, overall, disclaimer), the drawings next to their reference (cards +
+  the breakdown's «Правильно» column) with the overlay toggle, the lightbox (both
+  large, overlay, note), an override from the lightbox changes the IQ, and the
+  printable report shows it;
 * regression: a normal test still runs the one-part-at-a-time runner and never
   asks for section clocks.
 
@@ -360,7 +362,8 @@ def test_iq_runner_then_teacher_iq_block(live_server: tuple[str, str]) -> None:
             t.click("#loginBtn")
             row = t.locator(f'#testsTable tr[data-test-id="{TID}"]')
             row.wait_for()
-            row.locator('[data-act="open"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="open"]').click()
             t.locator("#birthTh").wait_for(state="visible")
             ann = t.locator("#rosterTable tbody tr", has_text="Ann")
             ann.locator("input[data-birth]").fill("2010-01-01")
@@ -368,8 +371,9 @@ def test_iq_runner_then_teacher_iq_block(live_server: tuple[str, str]) -> None:
 
             deadline = time.monotonic() + 30
             while True:  # the finalize runs in the background after the submit
+                t.click('#testTabs a[data-tab="results"]')  # the results page
                 t.locator("#resultsTable tbody tr").first.wait_for()
-                t.locator('#resultsTable [data-act="detail"]').first.click()
+                t.locator('#resultsTable [data-act="detail"]').first.click()  # its own page
                 try:
                     t.locator("#iqBlock [data-iq-overall]").wait_for(timeout=2000)
                     if t.locator("#detailBody .dr-card").count() == 2:
@@ -385,18 +389,42 @@ def test_iq_runner_then_teacher_iq_block(live_server: tuple[str, str]) -> None:
             before = block.locator("[data-iq-overall]").inner_text()
             assert before not in ("", "—")
             card = t.locator(f'#detailBody .dr-card[data-drawing="{TID}-d2"]')
-            assert card.locator("polyline").count() == 1  # the student's stroke
-            assert card.locator(".dr-target").is_hidden()
+            # Side by side: the student's answer (ink, the reference only on request)
+            # and the reference (target only, no ink).
+            student = card.locator(".dr-student")
+            ref = card.locator(".dr-ref")
+            assert student.locator("polyline").count() == 1  # the student's stroke
+            assert ref.locator("polyline, circle").count() == 0  # no ink on the reference
+            assert ref.locator(".dr-target line").count() == 2  # the reference "L"
+            assert ref.locator(".dr-target").is_visible()
+            assert student.locator(".dr-target").is_hidden()
             t.check("#drTargetToggle")
-            assert card.locator(".dr-target").is_visible()
-            assert card.locator(".dr-target line").count() == 2  # the reference "L"
+            assert student.locator(".dr-target").is_visible()
+            assert student.locator(".dr-target line").count() == 2
             assert "уверенность" in card.inner_text()
+            # The breakdown's «Правильно» column shows the reference picture too.
+            bd_row = t.locator("#detailBody table.breakdown tr", has_text=f"{TID}-d2")
+            assert bd_row.locator(".dr-ref .dr-target line").count() == 2
             _shot(t, "6-teacher")
 
-            # Override the drawing the other way -> the IQ is recomputed.
+            # The lightbox: both large, side by side, with the overlay toggle.
+            ref.locator("[data-dr-open]").click()
+            lb = t.locator("#lightbox")
+            lb.wait_for(state="visible")
+            assert t.locator("#lbBody .lb-student polyline").count() == 1
+            assert t.locator("#lbBody .lb-ref .dr-target line").count() == 2
+            assert t.locator("#lbBody .lb-ref polyline").count() == 0
+            assert t.locator("#lbBody .lb-student .dr-target").is_hidden()
+            t.check("#lbOverlay")
+            assert t.locator("#lbBody .lb-student .dr-target").is_visible()
+            assert "уверенность" in t.inner_text("#lbBody")
+            _shot(t, "6b-lightbox")
+
+            # Override the drawing the other way (from the lightbox) -> the IQ is
+            # recomputed and the lightbox follows the fresh result.
             correct = "✓ автоматически: верно" in card.inner_text()
             want = "✗ не засчитывать" if correct else "✓ засчитать"
-            card.locator("button", has_text=want).click()
+            t.locator("#lbBody button", has_text=want).click()
             t.locator(".toast.ok", has_text="Оценка сохранена").wait_for()
             t.wait_for_function(
                 "(b) => (document.querySelector('#iqBlock [data-iq-overall]')?.textContent"
@@ -404,6 +432,10 @@ def test_iq_runner_then_teacher_iq_block(live_server: tuple[str, str]) -> None:
                 arg=before,
             )
             after = t.locator("#iqBlock [data-iq-overall]").inner_text()
+            t.locator("#lbBody .lb-grade", has_text="вручную").wait_for()
+            assert t.is_checked("#lbOverlay")  # the toggle survives the re-render
+            t.mouse.click(5, 5)  # outside the panel closes it
+            lb.wait_for(state="hidden")
             assert (
                 t.locator(f'#detailBody .dr-card[data-drawing="{TID}-d2"]')
                 .locator("text=вручную")

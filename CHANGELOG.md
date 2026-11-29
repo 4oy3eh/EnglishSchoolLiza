@@ -552,6 +552,50 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   restored by question id when it does), so save ticks no longer drop keyboard focus.
 
 ### Changed
+- **Teacher dashboard: one page per screen (hash router).** `apps/web/teacher.html`
+  no longer stacks the bank, roster, results, the attempt, the editor and the test view
+  in one scroll. Routes: `#/` (Тесты: review queue + bank + import),
+  `#/test/<id>/students` (Ученики: roster, PIN cards, parts, exam window, PIN alert),
+  `#/test/<id>/results` (Результаты: table, CSV, «Дооценить все»),
+  `#/test/<id>/attempt/<attemptId>` (Работа ученика, «← К результатам»),
+  `#/test/<id>/view`, `#/test/<id>/edit`. Exactly one page is visible, scroll resets on
+  navigation; a sticky top bar (Тесты · server clock · Обновить / Выйти) and on test
+  pages breadcrumbs «Тесты › <test> › …», the title + status and tabs Ученики ·
+  Результаты · Просмотр · Редактировать. Bank and results actions are real links, so
+  Back / Forward, reload (deep links load the test by id) and open-in-new-tab work; an
+  unknown / deleted test → toast + back to `#/`. «Наблюдать вживую» polls only what the
+  current page shows and stops elsewhere; «Обновить» reloads the current page only (the
+  editor keeps unsaved edits). The bank becomes one card per test on phones. Existing
+  element ids are kept; the E2E tests navigate by tab / link now.
+- **Teacher bank («Тесты»): one actions menu, contents tags, level / year filters.**
+  The eight row buttons are now ONE «Действия ▾» menu per row (Ученики / Результаты /
+  Просмотр / Редактировать as real links, then Экспорт JSON, Скопировать ссылку and Снять с
+  публикации for published tests, then Удалить). It is accessible (aria-haspopup /
+  aria-expanded, arrow keys, Esc and an outside click close it, one open at a time),
+  fixed-positioned so the table never clips it, and works on phones. The «Окно экзамена»
+  column (which mostly said «без ограничений») is gone. A chip under the title appears
+  only when a window is set, with a tooltip. Under each title: the papers it contains
+  (Reading & Writing, Listening, …; IQ → «IQ · N субтестов», mirroring
+  `contracts/papers.py`) and «⏱ N мин». A toolbar filters by level and year (the year comes
+  from the title / id: first 19xx / 20xx, else «без года»), sorts by level (Cambridge
+  order, IQ last), year (newest first) or title, and searches titles. The choices are
+  remembered per viewer in localStorage. «Ничего не найдено» when nothing matches. The
+  bank is a compact table with columns Тест · Уровень · Год · Статус · menu, and one card
+  per test on phones. Frontend only. Tests: new `test_bank_menu_tags_filters_and_sort`,
+  the XSS test poisons the `/tests` list, E2E bank clicks go through the menu
+  (`tests/dashboard_helpers.bank_action`).
+- **Drawings: the student's answer next to the reference (эталон).** Each drawing card
+  shows «Ответ ученика» and «Эталон» (picture + target zones / lines, no ink) side by
+  side, the breakdown's «Правильно» column shows the reference picture instead of
+  «вручную / ИИ», and a click on any drawing opens a lightbox with both large (stacked on
+  phones), «наложить эталон», the points, the grader's note / confidence and the ✓ / ✗
+  override (the same manual-grade path; the lightbox follows the refreshed result).
+  Closes with Esc / a click outside / ×. One renderer for both views (`drawingSVG` with
+  `ink` / `target`, the picture as `<img>` so a blank answer keeps the picture's aspect
+  ratio). The print report shows no drawings (unchanged). Frontend only — no API,
+  contract or migration change. Tests: `tests/test_admin_e2e.py` (navigation, Back,
+  deep-link reload, unknown test, lightbox in the XSS test), `tests/test_iq_runner_e2e.py`
+  (reference column, lightbox, override from it).
 - **The deterministic rule engine is the cheating verdict of record** (owner's
   decision: the marks are readable without AI). New `app/integrity/rules.py` turns the
   integrity profile into explainable `RuleHit`s (code, Russian title, severity

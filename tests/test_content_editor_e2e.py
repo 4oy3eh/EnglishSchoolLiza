@@ -33,6 +33,7 @@ from sqlalchemy import create_engine
 
 import app.persistence.models  # noqa: F401  (register tables on Base.metadata)
 from app.core.db import Base
+from tests.dashboard_helpers import bank_action
 from tests.pin_helpers import enter_pin
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -208,7 +209,8 @@ def test_import_edit_preview_approve_student_sees_edit(live_server: str) -> None
             assert "черновик" in row.inner_text()
 
             # Open the editor and expand every section.
-            row.locator('[data-act="edit"]').click()
+            row.locator('[data-act="menu"]').click()  # the row's «Действия ▾» menu
+            row.locator('.row-menu [data-act="edit"]').click()
             page.locator("#editorSection").wait_for(state="visible")
             page.locator(f'details.ed-sec[data-sid="{TEST_ID}-sec2"]').wait_for()
             page.eval_on_selector_all("details.ed-sec", "els => els.forEach(d => d.open = true)")
@@ -246,7 +248,8 @@ def test_import_edit_preview_approve_student_sees_edit(live_server: str) -> None
             for body in bodies:
                 assert '"correct"' not in body and "zebra" not in body
 
-            # Approve in the review queue (the only publish path).
+            # Approve in the review queue (the only publish path) — on the tests page.
+            page.click("#navTests")
             page.locator("#reviewTable tbody tr", has_text="E2E editor test").locator(
                 '[data-act="approve"]'
             ).click()
@@ -291,9 +294,7 @@ def test_import_edit_preview_approve_student_sees_edit(live_server: str) -> None
             assert roster_bodies and all(pin not in b for b in roster_bodies)
 
             # Back in the editor: the test now has an attempt -> locked.
-            page.locator(f'#testsTable tr[data-test-id="{TEST_ID}"]').locator(
-                '[data-act="edit"]'
-            ).click()
+            bank_action(page, TEST_ID, "edit")
             banner = page.locator("#edBanner")
             banner.locator(".notice", has_text="уже есть работы учеников (1)").wait_for()
             assert "Создать черновик-копию" in banner.inner_text()
@@ -307,14 +308,18 @@ def test_import_edit_preview_approve_student_sees_edit(live_server: str) -> None
             stored = _call(f"{base}/admin/tests/{TEST_ID}", token=token)
             assert stored["sections"][1]["items"][0]["accepted"] == ["zebra", "zebras"]
 
-            # The way out: a draft copy, freely editable.
+            # The way out: a draft copy, freely editable (its own editor page).
             banner.locator('[data-act="copy"]').click()
             page.locator(".toast.ok", has_text=f"{TEST_ID}-v2").wait_for()
             page.locator("#edBanner .notice", has_text="Черновик: можно менять всё").wait_for()
+            page.wait_for_function(
+                "(id) => location.hash === `#/test/${id}/edit`", arg=f"{TEST_ID}-v2"
+            )
 
             # Approve the copy, then re-import over it with «заменить»: unpublished.
             # (Dismiss the sticky error toast from the refused save first.)
             page.locator(".toast.error button").first.click()
+            page.click("#navTests")
             page.locator("#reviewTable tbody tr", has_text="E2E editor test").locator(
                 '[data-act="approve"]'
             ).click()
