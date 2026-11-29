@@ -1,7 +1,7 @@
 """E2E (Phase 17b): the IQ runner's step-by-step intro, timer prominence and the
 responsive layout, in Chromium.
 
-Synthetic test only (`tests/iq_fixture.py`, never /private): three subtests whose
+Synthetic test only (`tests/iq_fixture.py`, never /pdf): three subtests whose
 intros carry practice problems of every kind.
 
 * `test_intro_steps_practice_timer_and_time_up` (desktop): Instructions -> Example

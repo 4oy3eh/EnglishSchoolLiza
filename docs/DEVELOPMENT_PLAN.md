@@ -128,7 +128,7 @@ full ingestion (9) layer on after the core is solid.
 Source: "The Cambridge Self-Scoring I.Q. Test" (1993, © Dan Pape; NOT Cambridge
 University/Assessment; non-clinical, ages 14–75). **Licensed content never enters git:**
 the book, its transcription, item JSON, crops and norm tables live under `/pdf/` and
-`/private/` (gitignored). Only the generic engine code ships. English only for now.
+`/pdf/` (gitignored). Only the generic engine code ships. English only for now.
 
 - 17.1 **Contracts** — level `IQ`; new item types `drawing` (grader `region` for
   "draw what is missing", `lines` for "divide the square", tolerance + allowed
@@ -158,7 +158,7 @@ the book, its transcription, item JSON, crops and norm tables live under `/pdf/`
   subtest raw + scaled, composite I (odd) & II (even) with their IQ, overall IQ,
   bracket, "non-clinical, per book" note; drawings shown with override buttons.
 - 17.7 **Content (private)** — `scripts/build_iq_book.py` turns
-  `private/iq/.../source.json` + page crops into an import JSON + assets in `private/`;
+  `pdf/iq/.../source.json` + page crops into an import JSON + assets in `pdf/iq/`;
   zone/line targets authored with a small helper; imported as draft, human-approved.
 - **Gate:** contracts/schema/migration green; invariant test proves no key, target or
   norm table reaches the client; golden: synthetic attempt -> expected raw/scaled/IQ;
@@ -167,7 +167,7 @@ the book, its transcription, item JSON, crops and norm tables live under `/pdf/`
 ## Phase 18 — ICAR (open cognitive-ability items)
 - 18.1 Request/obtain ICAR item sets (matrix reasoning, letter-number series, verbal
   reasoning, 3D rotation) under their non-commercial terms; keep the items in
-  `/private/` unless the licence allows redistribution.
+  `/pdf/` unless the licence allows redistribution.
 - 18.2 Reuse Phase 17 machinery (level `IQ`, per-section timers, `NormScoring`) with
   percentile/standard-score norms instead of book IQ tables.
 - 18.3 Russian version: pick a separately normed test (not a translation of the book).

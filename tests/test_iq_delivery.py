@@ -4,7 +4,7 @@ math, the IQ block in the teacher API (recomputed after an override / birth-date
 change), the birth-date API, the CSV IQ columns, and the regressions on a non-IQ test.
 
 Synthetic fixture only (`tests/iq_fixture.py`): sections s1 60 s (mark_toggle),
-s2 120 s (drawing), s3 study 20 s + 90 s (recall). Nothing under /private or /pdf.
+s2 120 s (drawing), s3 study 20 s + 90 s (recall). Nothing under /pdf.
 """
 
 from __future__ import annotations

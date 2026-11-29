@@ -2,7 +2,7 @@
 roster birth date, editor rules, import, grading service wiring, migration.
 
 Everything runs on the SYNTHETIC fixture in `tests/iq_fixture.py` — no licensed
-content (nothing under /private/ or /pdf/ is read).
+content (nothing under /pdf/ is read).
 """
 
 from __future__ import annotations

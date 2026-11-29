@@ -11,7 +11,7 @@ report's `notes`, and the explicit errors that replaced `assert`s.
   window (409 `study_not_open` after); the teacher previews it through a
   bearer-authenticated admin route.
 
-Synthetic fixture only (`tests/iq_fixture.py`). Nothing under /private or /pdf.
+Synthetic fixture only (`tests/iq_fixture.py`). Nothing under /pdf.
 """
 
 from __future__ import annotations

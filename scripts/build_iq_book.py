@@ -53,7 +53,7 @@ from app.core.logging import configure_logging, get_logger
 
 log = get_logger("scripts.build_iq_book")
 
-DEFAULT_SRC = Path("private/iq/cambridge_selfscoring")
+DEFAULT_SRC = Path("pdf/iq/cambridge_selfscoring")
 Box = Sequence[float]
 XY = tuple[float, float]
 
@@ -1706,8 +1706,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     configure_logging("INFO")
     src = Path(args.src)
-    if "private" not in src.resolve().parts:
-        log.error("refusing to build outside a private/ folder: %s", src)
+    if "pdf" not in src.resolve().parts:
+        log.error("refusing to build outside the gitignored pdf/ folder: %s", src)
         return 2
 
     b = Builder(src)

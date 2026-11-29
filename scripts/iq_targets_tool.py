@@ -8,7 +8,7 @@ looking at the pictures, then checked again after every edit:
     python -m scripts.iq_targets_tool lines [--src DIR]   # T8 items + square + fitted lines
 
 The grid lines are every 0.1 of the picture (red; 0.5 darker), so a zone can be read
-off as normalized coordinates. Holds no book content; reads only the private folder.
+off as normalized coordinates. Holds no book content; reads only the gitignored pdf/iq folder.
 """
 
 from __future__ import annotations

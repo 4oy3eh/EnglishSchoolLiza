@@ -1,7 +1,7 @@
 """E2E (Phase 17.5 / 17.6): the IQ runner and the teacher's IQ views in Chromium.
 
 Boots the API on a throwaway DB with the SYNTHETIC IQ test (`tests/iq_fixture.py`,
-never /private or /pdf; short clocks: subtest 3 = 6 s study + 6 s recall) plus the
+never /pdf; short clocks: subtest 3 = 6 s study + 6 s recall) plus the
 seeded demo test, then drives the real pages:
 
 * student: intro step by step (instructions + auto-start countdown, no items yet ->
