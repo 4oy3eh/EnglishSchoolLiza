@@ -70,6 +70,11 @@ services:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
       PYTHONUNBUFFERED: "1"
+      # Teacher dashboard login. ENVIRONMENT=docker is not a dev environment, so
+      # the built-in defaults are refused and the dashboard answers 503 until both
+      # are set (shell or .env): TEACHER_PASSWORD=... ADMIN_TOKEN_SECRET=...
+      TEACHER_PASSWORD: ${TEACHER_PASSWORD:-}
+      ADMIN_TOKEN_SECRET: ${ADMIN_TOKEN_SECRET:-}
       # Writing auto-grading: set GEMINI_API_KEY in your shell/.env (never commit it).
       # Without it, writing falls back to the manual review queue.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

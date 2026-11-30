@@ -30,6 +30,12 @@ pymupdf>=1.24        # `import fitz` — PDF text + image-crop extraction
 redis>=5.0           # arq's broker client (worker <-> api job queue)
 minio>=7.2           # object storage client for the MinIO asset backend (compose)
 
+# --- IQ content build scripts (Phase 17/20) ---
+# scripts/build_iq_book.py + scripts/build_amthauer.py (figure crops, connected
+# components) and their tests.
+numpy>=1.26
+pillow>=10.0
+
 # --- Dev / tooling ---
 pytest>=8.3
 httpx>=0.28          # FastAPI TestClient transport
