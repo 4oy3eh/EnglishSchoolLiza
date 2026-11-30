@@ -51,6 +51,12 @@ htmlcov/
 /pdf/
 /private/
 
+# Student data: per-student reports, scores, answer pictures (personal data of
+# minors). Never in git — keep it under /private/. Also blocked by the
+# `forbid-student-data` pre-commit hook.
+/results/
+/reports/
+
 # Exception: the committed deploy fixtures DO ship the test audio (via git-lfs)
 # so a fresh container/web deploy has real content. See deploy/fixtures/.
 !/deploy/fixtures/assets/*.mp3

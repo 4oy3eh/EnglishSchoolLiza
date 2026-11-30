@@ -15,3 +15,13 @@ repos:
           - pydantic-settings>=2.7
         args: [app, contracts, apps]
         pass_filenames: false
+
+  # Student data (names, scores, reports, coloured pictures) must never reach this
+  # public repo — not even with `git add -f`. Keep it under the gitignored private/.
+  - repo: local
+    hooks:
+      - id: forbid-student-data
+        name: forbid student results / reports
+        language: fail
+        entry: "Student data must not be committed - move it to private/ (gitignored)."
+        files: ^(results|reports)/
