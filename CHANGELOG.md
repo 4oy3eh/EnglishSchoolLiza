@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Security
+- **Student data out of the public repo.** `results/` (per-student reports and answer
+  pictures with real names) was removed from the whole git history. `/results/` and
+  `/reports/` are gitignored and a `forbid-student-data` pre-commit hook rejects them
+  even with `git add -f`; such files belong under the gitignored `private/`.
 - **Student PINs + per-attempt session tokens (phase 14).** Picking a name on the share
   link is no longer enough: every roster entry has a 4-character classroom PIN
   (`RosterEntry.pin`, alphabet without 0/O/1/I/L, `secrets`, unique per test, generated on
@@ -20,6 +24,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   throttle (see Fixed) (WARNING logs). The share-link roster list still returns names + status only — never PINs.
 
 ### Added
+- **CI** (`.github/workflows/ci.yml`): ruff, and the full pytest suite
+  with Playwright Chromium on every push to `main` and every pull request.
+- **Portfolio README:** problem and workflow, features (English exams, IQ testing,
+  integrity analysis, teacher dashboard, content pipeline), architecture diagram,
+  enforced design rules, accurate tech stack, quick start, screenshots
+  (`docs/images/`).
 - **Amthauer Intelligence Structure Test (ТСИ, form A) import machinery (phase 20).**
   The licensed test itself never enters git: `scripts/build_amthauer.py` (no content
   inside) reads the gitignored `pdf/iq/amthauer/` folder (antiword text, a private
@@ -476,6 +486,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   will be removed in the next phase.
 
 ### Fixed
+- `requirements.txt` was missing `numpy` and `pillow` (used by the IQ content build
+  scripts and `tests/test_build_amthauer.py`), so test collection failed on a fresh
+  install.
+- `docker-compose.yml` now passes `TEACHER_PASSWORD` / `ADMIN_TOKEN_SECRET` to the API;
+  without them the dashboard in the Docker stack could only answer 503.
+- README listed fastapi-users, Instructor and Docling, which the code does not use.
+- Tests that read the licensed papers under the gitignored `assets/official/` now skip
+  when that folder is absent (fresh clone / CI) instead of failing.
+- `test_attempt_lock_registry_is_per_attempt` assumed Python 3.14 `RLock.locked()`; on
+  3.12 `is_locked` only sees a lock held by another thread (as documented), and the
+  test now checks the same-thread case only where the interpreter supports it.
 - **IQ "divide the square" (`lines`) drawings: hand-drawn answers no longer
   failed for being hand-drawn (phase 17).** In a real trial the grader accepted 9 / 18
   Spatial Relations drawings the teacher marked right (17 / 18). The strokes and
