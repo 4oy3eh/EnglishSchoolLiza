@@ -105,6 +105,13 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_session() -> Iterator[Session]:
-    """FastAPI dependency: yields a session and closes it after the request."""
+    """FastAPI dependency: yields a session, commits it and closes it.
+
+    Always declare it as `Depends(get_session, scope="function")`. With FastAPI's
+    default `scope="request"` (0.118+) the commit after `yield` runs only AFTER the
+    response is sent, so a client acting on the response (the runner fetching
+    `/attempts/{id}/test` right after `/start`) can race the commit and get a 404.
+    `tests/test_db_hardening.py` checks every route.
+    """
     with session_scope() as session:
         yield session

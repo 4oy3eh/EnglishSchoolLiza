@@ -299,7 +299,7 @@ def _feedback_analyst() -> FeedbackLLM | None:
 
 
 def get_admin_service(
-    session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session, scope="function")],
 ) -> Iterator[AdminService]:
     yield build_admin_service(
         session,
@@ -309,7 +309,7 @@ def get_admin_service(
     )
 
 
-AdminDep = Annotated[AdminService, Depends(get_admin_service)]
+AdminDep = Annotated[AdminService, Depends(get_admin_service, scope="function")]
 _Teacher = Depends(require_teacher)
 
 

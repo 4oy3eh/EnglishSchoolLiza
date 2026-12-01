@@ -17,14 +17,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+import apps.api.admin as admin_api
+import apps.api.assets as assets_api
+import apps.api.delivery as delivery_api
 import apps.api.main as main_mod
+import apps.api.telemetry as telemetry_api
 from app.content.load_test import _clear_existing
-from app.core.db import SQLITE_PRAGMAS, Base, _make_engine, is_sqlite_url
+from app.core.db import SQLITE_PRAGMAS, Base, _make_engine, get_session, is_sqlite_url
 from app.persistence import models as m
 from app.persistence.repository import AttemptRepository, ContentRepository, EventRepository
 from apps.api.main import ALLOW_UNMIGRATED_ENV, app, check_db_migrated, script_head
@@ -337,3 +343,32 @@ def test_lifespan_propagates_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="behind"):
         with TestClient(app):
             pass
+
+
+# --------------------------------------------------------------------------- #
+# The request session commits BEFORE the response is sent.
+# --------------------------------------------------------------------------- #
+def _session_dependants(dependant: Dependant) -> Iterator[Dependant]:
+    for sub in dependant.dependencies:
+        if sub.call is get_session:
+            yield sub
+        yield from _session_dependants(sub)
+
+
+def test_every_route_commits_its_session_before_responding() -> None:
+    """`Depends(get_session)` must use scope="function" on every route.
+
+    FastAPI's default scope="request" runs the commit after the response is sent:
+    the runner's `/attempts/{id}/test` right after `/start` then raced the commit
+    and got 404 ("attempt not found"), sending the student back to the name list.
+    """
+    # The routers themselves: the app keeps included routers behind a private type.
+    routers = (admin_api.router, assets_api.router, delivery_api.router, telemetry_api.router)
+    routes = [r for router in routers for r in router.routes if isinstance(r, APIRoute)]
+    routes += [r for r in main_mod.app.router.routes if isinstance(r, APIRoute)]
+    found = 0
+    for route in routes:
+        for dep in _session_dependants(route.dependant):
+            found += 1
+            assert dep.scope == "function", f"{route.path}: get_session scope={dep.scope!r}"
+    assert found, "no route depends on get_session - the check is not looking anywhere"
