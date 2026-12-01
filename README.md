@@ -4,13 +4,13 @@
 device, gets graded the moment they submit, and the teacher receives per-skill feedback
 plus evidence-based integrity flags — not a hunch.**
 
-[![CI](https://github.com/4oy3eh/EnglishSchoolLiza/actions/workflows/ci.yml/badge.svg)](https://github.com/4oy3eh/EnglishSchoolLiza/actions/workflows/ci.yml)
-![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![SQLAlchemy 2.0](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00)
-![mypy strict](https://img.shields.io/badge/mypy-strict-2A6DB2)
-![ruff](https://img.shields.io/badge/lint-ruff-D7FF64)
+**In production at a language school: ~500 students per semester.** Marking used to
+take the teacher 1–1.5 weeks of 10–12-hour days (answer stencils, reading tasks checked
+by hand); now every attempt is graded the moment the student submits.
+
+[![CI](https://github.com/4oy3eh/english-exam-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/4oy3eh/english-exam-platform/actions/workflows/ci.yml)
 ![tests](https://img.shields.io/badge/tests-1500%2B-brightgreen)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 
 <table>
   <tr>
@@ -31,8 +31,8 @@ Russian, the school's working language.</sub>
 ## The problem
 
 At the end of the school year a language school has to test every student, grade them
-fairly and tell each family what is strong and what needs work. On paper that takes the
-teacher days. And when a weak student suddenly scores high, the teacher *suspects*
+fairly and tell each family what is strong and what needs work. On paper that took the
+teacher well over a week of full-time marking every semester. And when a weak student suddenly scores high, the teacher *suspects*
 cheating — but a suspicion is not something you can show to a parent.
 
 ## What this platform does
@@ -61,6 +61,31 @@ worker and a database backup every 15 minutes.
 </table>
 
 ## Features
+
+- **Cambridge exams from YLE Starters to C2 Proficiency**: reading, listening with
+  play limits, writing, and picture tasks for young learners.
+- **IQ tests on the same engine**: timed subtests in strict order, memory tasks, and
+  hand-drawn answers graded automatically.
+- **Explainable integrity flags**: a deterministic rule engine with the raw event
+  replay next to it; a flag never changes a score.
+- **Teacher dashboard**: live roster, results, manual overrides, printable PIN cards
+  and reports, CSV export.
+- **Content pipeline**: PDF + answer key + mp3 → draft items → human review → published.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/iq-runner.png" alt="IQ runner on a phone: practice step, a timed mark-the-rows subtest and a drawing item"></td>
+    <td width="50%"><img src="docs/images/iq-drawing-review.png" alt="Automatic drawing check: student's drawing next to the target zone, verdict and confidence, manual override"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>IQ runner on a phone — practice step, timed subtest, drawing item</sub></td>
+    <td align="center"><sub>Drawing auto-check — target zone, verdict with confidence, teacher override</sub></td>
+  </tr>
+</table>
+<sub>IQ screenshots use a synthetic demo test; licensed IQ content is never published.</sub>
+
+<details>
+<summary><b>Full feature list</b></summary>
 
 ### English exams (Cambridge formats)
 - **Levels:** YLE Starters, Movers, Flyers · A2 Key · B1 Preliminary · B2 First ·
@@ -97,18 +122,6 @@ A separate test family built on the same engine, for norm-referenced cognitive t
   Intelligence Structure Test cuts figures out of scans with connected-component
   analysis and verifies its own result (all-correct = full marks, all-wrong = 0).
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/iq-runner.png" alt="IQ runner on a phone: practice step, a timed mark-the-rows subtest and a drawing item"></td>
-    <td width="50%"><img src="docs/images/iq-drawing-review.png" alt="Automatic drawing check: student's drawing next to the target zone, verdict and confidence, manual override"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>IQ runner on a phone — practice step, timed subtest, drawing item</sub></td>
-    <td align="center"><sub>Drawing auto-check — target zone, verdict with confidence, teacher override</sub></td>
-  </tr>
-</table>
-<sub>IQ screenshots use a synthetic demo test; licensed IQ content is never published.</sub>
-
 ### Integrity analysis (advisory)
 - **Three separate layers:** `telemetry` only records events → `integrity` computes
   reproducible features and fixed-threshold rules → `analysis` adds an optional LLM
@@ -128,6 +141,8 @@ printable PIN cards and reports, CSV export, password login with rate limiting.
 Cambridge-style PDF + answer key + mp3 → text and image crops (PyMuPDF) → transcript
 (WhisperX) → LLM-structured draft items → **human review** → published. The answer key,
 not the transcript, is the source of truth for correct answers.
+
+</details>
 
 ## Architecture
 

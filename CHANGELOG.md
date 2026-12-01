@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **README for recruiters.** Production numbers up front (~500 students per semester,
+  1–1.5 weeks of manual marking replaced by grading on submit), three badges instead of
+  seven, a five-line feature summary with the full list folded into `<details>`. The
+  repository is renamed to `english-exam-platform`. Root `CLAUDE.md` and
+  `pyproject.toml` now describe the current scope (YLE to C2 + IQ family) and list the
+  `feedback`, `results` and `persistence` engines.
+
 ### Security
 - **Student data out of the public repo.** `results/` (per-student reports and answer
   pictures with real names) was removed from the whole git history. `/results/` and
