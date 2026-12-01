@@ -1,9 +1,10 @@
 # CLAUDE.md — English Test Platform
 
 ## What this is
-Online English testing for a language school (Cambridge **A2 Key** / **B1 Preliminary**
-format). Students take tests in the browser on their own devices via **one shareable
-link per test**. The platform serves randomized per-student tests, auto-grades,
+Online testing for a language school: Cambridge English exams (**YLE Starters** to
+**C2 Proficiency**) plus a separate **IQ test family** (timed subtests, norm scoring)
+on the same engine. Students take tests in the browser on their own devices via **one
+shareable link per test**. The platform serves randomized per-student tests, auto-grades,
 records behavioral telemetry, and produces an **advisory** cheating-likelihood verdict
 for the teacher. Content is created by ingesting Cambridge-style PDFs (+ mp3) into a
 structured item bank.
@@ -70,9 +71,12 @@ app/
   ingestion/      # PDF -> items: extract, image crops, ASR adapter, key merge, review
   delivery/       # exam runtime: window, server timer, serve-one-at-a-time, submit
   grading/        # deterministic (mcq/matching/gap_fill) + writing (LLM) + variants
+  feedback/       # per-skill strengths / weaknesses prose for the teacher (LLM)
   telemetry/      # event recorder ingest (append-only)
   integrity/      # deterministic feature extractor over the event stream
   analysis/       # LLM verdict (advisory) over the integrity profile
+  results/        # attempt finalization, reports
+  persistence/    # SQLAlchemy models + repositories
   admin/          # teacher API: roster, bank, review queue, results
 apps/
   api/            # FastAPI app wiring the engines together

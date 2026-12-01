@@ -1,7 +1,7 @@
 [project]
 name = "english-exam"
 version = "0.1.0"
-description = "Online English testing platform (Cambridge A2 Key / B1 Preliminary)."
+description = "Exam and IQ testing platform for a language school (Cambridge YLE to C2, IQ tests)."
 requires-python = ">=3.12"
 readme = "README.md"
 
