@@ -33,6 +33,8 @@ from tests.test_results import (
 )
 
 LOOP_THREAD = "report-recovery-loop"
+# One OS timer tick of slack for wait-based delays (Windows ticks are ~15.6 ms).
+_TIMER_SLACK_S = 0.02
 
 
 def _loop_threads() -> list[threading.Thread]:
@@ -79,11 +81,16 @@ def test_first_sweep_waits_for_the_initial_delay() -> None:
     ran = threading.Event()
     started = time.monotonic()
     thread = main_mod.start_recovery_loop(stop, 3600, ran.set, initial_delay_s=0.3)
-    assert not ran.wait(0.1)  # still inside the initial delay
-    assert ran.wait(5)
-    assert time.monotonic() - started >= 0.3
-    stop.set()
-    thread.join(2)
+    try:
+        assert not ran.wait(0.1)  # still inside the initial delay
+        assert ran.wait(5)
+        # Event.wait may return up to one timer tick early (~16 ms on Windows).
+        assert time.monotonic() - started >= 0.3 - _TIMER_SLACK_S
+    finally:
+        # Always stop the loop: a leaked "report-recovery-loop" thread would fail
+        # the lifespan tests below, which assert that no such thread is alive.
+        stop.set()
+        thread.join(2)
     assert not thread.is_alive()
 
 

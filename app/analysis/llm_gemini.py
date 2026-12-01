@@ -47,6 +47,7 @@ import json
 import re
 import secrets
 import time
+from typing import Any
 
 import httpx
 
@@ -231,7 +232,7 @@ def _post_with_retry(
     url: str,
     *,
     api_key: str,
-    body: dict,
+    body: dict[str, Any],
     timeout: float,
     model: str,
     delays: tuple[float, ...],
@@ -420,7 +421,7 @@ class GeminiAnalyst:
 
     @staticmethod
     def _to_draft(
-        raw: dict,
+        raw: dict[str, Any],
         profile: IntegrityProfile,
         segments: list[FlaggedSegment],
         context: AnalysisContext | None,

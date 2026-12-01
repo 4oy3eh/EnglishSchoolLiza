@@ -475,7 +475,10 @@ def test_attempt_lock_registry_is_per_attempt() -> None:
     assert lock_for("a") is not lock_for("b")
     assert not is_locked("never-finalized")
     with attempt_lock("a"):
-        assert is_locked("a")
+        # Python 3.14+ `RLock.locked()` also sees the caller's own hold; older
+        # interpreters only detect a lock held by ANOTHER thread (see `is_locked`).
+        if hasattr(threading.RLock(), "locked"):
+            assert is_locked("a")
         assert not is_locked("b")
     assert not is_locked("a")
     with _held_elsewhere("a"):  # held by another thread -> in flight

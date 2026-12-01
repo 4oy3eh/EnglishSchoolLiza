@@ -74,6 +74,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from app.core.logging import get_logger
 
@@ -155,7 +156,7 @@ class PinRateLimiter:
         self._test_alerting: set[str] = set()
         self._lock = threading.Lock()
 
-    def _tables(self) -> tuple[dict, ...]:
+    def _tables(self) -> tuple[dict[str, Any], ...]:
         return (
             self._entry_failures,
             self._entry_locked,

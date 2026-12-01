@@ -80,7 +80,7 @@ StorageDep = Annotated[StorageBackend, Depends(get_storage)]
 
 
 def get_study_asset_ids(
-    session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session, scope="function")],
 ) -> frozenset[str]:
     """FastAPI dependency: every asset id referenced by some test's study stimulus."""
     return ContentRepository(session).study_asset_ids()

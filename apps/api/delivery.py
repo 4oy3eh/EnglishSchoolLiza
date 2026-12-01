@@ -231,12 +231,12 @@ class AudioProgressRequest(BaseModel):
 # Service wiring.
 # --------------------------------------------------------------------------- #
 def get_delivery_service(
-    session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session, scope="function")],
 ) -> Iterator[DeliveryService]:
     yield DeliveryService(ContentRepository(session), AttemptRepository(session))
 
 
-DeliveryDep = Annotated[DeliveryService, Depends(get_delivery_service)]
+DeliveryDep = Annotated[DeliveryService, Depends(get_delivery_service, scope="function")]
 
 
 def _http(exc: DeliveryError) -> HTTPException:
@@ -492,11 +492,11 @@ def start(
     except DeliveryError as exc:
         raise _http(exc) from exc
     token = svc.open_session(attempt.id)
-    state = _finalize_if_just_expired(svc, svc.get_state(attempt.id), background)
+    attempt_state = _finalize_if_just_expired(svc, svc.get_state(attempt.id), background)
     return StartResponse(
         attempt_id=attempt.id,
         test_id=attempt.test_id,
-        state=StateResponse.of(state),
+        state=StateResponse.of(attempt_state),
         token=token,
     )
 

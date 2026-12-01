@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from pydantic import TypeAdapter
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import CursorResult, Result, Table, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
@@ -47,6 +48,21 @@ from contracts.content import PublishStatus
 from contracts.runtime import PIN_ALPHABET, PIN_LENGTH
 
 log = get_logger(__name__)
+
+
+def _rowcount(result: Result[Any]) -> int:
+    """Rows matched by a DML statement.
+
+    `Session.execute` returns a `CursorResult` for INSERT / UPDATE / DELETE, but is
+    typed as the generic `Result`, which has no `rowcount`.
+
+    Args:
+        result: The result of executing a DML statement.
+
+    Returns:
+        The number of rows the statement matched.
+    """
+    return cast(CursorResult[Any], result).rowcount
 
 # Validators for the polymorphic parts persisted as JSON.
 _ITEM: TypeAdapter[Item] = TypeAdapter(Item)
@@ -177,7 +193,7 @@ class ContentRepository:
     def study_asset_ids(self) -> frozenset[str]:
         """Every asset id named by some section's study stimulus (any test, any
         status) — the public `/assets/{id}` refuses these."""
-        studies = self.session.scalars(
+        studies: Sequence[Any] = self.session.scalars(
             select(m.SectionRow.study).where(m.SectionRow.study.is_not(None))
         ).all()
         ids: set[str] = set()
@@ -537,7 +553,7 @@ class AttemptRepository:
             .execution_options(synchronize_session="fetch")
         )
         self.session.flush()
-        changed = bool(result.rowcount)  # type: ignore[attr-defined]
+        changed = bool(_rowcount(result))
         log.info(
             "roster set_papers id=%s papers=%s -> %s",
             entry_id,
@@ -561,7 +577,7 @@ class AttemptRepository:
             .execution_options(synchronize_session="fetch")
         )
         self.session.flush()
-        claimed = bool(result.rowcount)  # type: ignore[attr-defined]
+        claimed = bool(_rowcount(result))
         log.info(
             "roster claim id=%s attempt=%s -> %s",
             entry_id,
@@ -654,7 +670,7 @@ class AttemptRepository:
         max(seconds, excluded.seconds)`), so two devices / a retried POST can never
         lose an update or move the point backwards. Returns the stored value."""
         seconds = max(0, int(seconds))
-        table = m.AttemptAudioProgressRow.__table__
+        table = cast(Table, m.AttemptAudioProgressRow.__table__)
         where = (table.c.attempt_id == attempt_id, table.c.asset_id == asset_id)
         first = self.session.scalar(select(table.c.seconds).where(*where)) is None
         stmt = sqlite_insert(table).values(
@@ -716,7 +732,7 @@ class AttemptRepository:
     def insert_attempt_section(self, sec: AttemptSection) -> bool:
         """Create the clock row of a section that just became current (its intro).
         `INSERT ... ON CONFLICT DO NOTHING`: True iff this call created it."""
-        table = m.AttemptSectionRow.__table__
+        table = cast(Table, m.AttemptSectionRow.__table__)
         stmt = (
             sqlite_insert(table)
             .values(
@@ -727,7 +743,7 @@ class AttemptRepository:
             )
             .on_conflict_do_nothing(index_elements=["attempt_id", "section_id"])
         )
-        created = bool(self.session.execute(stmt).rowcount)
+        created = bool(_rowcount(self.session.execute(stmt)))
         self.session.flush()
         return created
 
@@ -752,7 +768,7 @@ class AttemptRepository:
             .execution_options(synchronize_session=False)
         )
         self.session.flush()
-        return bool(result.rowcount)
+        return bool(_rowcount(result))
 
     def end_attempt_section_study(self, attempt_id: str, section_id: str, at: datetime) -> bool:
         """Record the end of a study window (= the start of the recall answering
@@ -768,7 +784,7 @@ class AttemptRepository:
             .execution_options(synchronize_session=False)
         )
         self.session.flush()
-        return bool(result.rowcount)
+        return bool(_rowcount(result))
 
     def close_attempt_section(
         self, attempt_id: str, section_id: str, at: datetime, reason: str
@@ -786,7 +802,7 @@ class AttemptRepository:
             .execution_options(synchronize_session=False)
         )
         self.session.flush()
-        return bool(result.rowcount)
+        return bool(_rowcount(result))
 
     def update_attempt(self, attempt: Attempt) -> None:
         """Persist attempt lifecycle changes (status / timestamps / deadline).
@@ -828,7 +844,7 @@ class AttemptRepository:
             .values(status="expired")
         )
         self.session.flush()
-        flipped = bool(result.rowcount)
+        flipped = bool(_rowcount(result))
         log.info("attempt mark_expired id=%s -> %s", attempt_id, flipped)
         if flipped:
             # Same transaction: the roster entry leaves `in_progress` too, so the
@@ -843,7 +859,7 @@ class AttemptRepository:
             )
             self.session.flush()
             log.info(
-                "roster mark_expired attempt=%s -> %d entr(y/ies)", attempt_id, roster.rowcount
+                "roster mark_expired attempt=%s -> %d entr(y/ies)", attempt_id, _rowcount(roster)
             )
         return flipped
 
@@ -869,7 +885,7 @@ class AttemptRepository:
             .execution_options(synchronize_session="fetch")
         )
         self.session.flush()
-        fixed = int(result.rowcount or 0)
+        fixed = int(_rowcount(result) or 0)
         if fixed:
             log.info("roster sync_expired test=%s -> %d entr(y/ies) fixed", test_id or "*", fixed)
         return fixed

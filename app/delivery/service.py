@@ -28,7 +28,7 @@ stored, so a resumed attempt reproduces the identical draw (rule #7). The seed i
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -460,7 +460,7 @@ class DeliveryService:
         return attempt
 
     @staticmethod
-    def _papers_for(test: Test, assigned: list[str] | None) -> list[str] | None:
+    def _papers_for(test: Test, assigned: Sequence[str] | None) -> list[str] | None:
         """The papers to serve for an assignment: None = the whole test."""
         if assigned is None:
             return None

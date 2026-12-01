@@ -62,7 +62,7 @@ class IngestResponse(BaseModel):
 
 
 def get_telemetry_service(
-    session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session, scope="function")],
 ) -> Iterator[TelemetryService]:
     yield TelemetryService(EventRepository(session))
 
@@ -84,8 +84,8 @@ def ingest_events(
     attempt_id: str,
     batch: EventBatch,
     request: Request,
-    session: Annotated[Session, Depends(get_session)],
-    service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+    session: Annotated[Session, Depends(get_session, scope="function")],
+    service: Annotated[TelemetryService, Depends(get_telemetry_service, scope="function")],
     x_attempt_token: Annotated[str | None, Header(alias="X-Attempt-Token")] = None,
     token: Annotated[str | None, Query()] = None,
 ) -> IngestResponse:

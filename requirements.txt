@@ -1,5 +1,5 @@
 # --- Runtime (Phase 0) ---
-fastapi>=0.115
+fastapi>=0.121          # Depends(scope="function"): commit before the response
 python-multipart>=0.0.18  # FastAPI form/file uploads (admin test import + asset upload)
 uvicorn[standard]>=0.34
 pydantic>=2.10
@@ -30,9 +30,15 @@ pymupdf>=1.24        # `import fitz` — PDF text + image-crop extraction
 redis>=5.0           # arq's broker client (worker <-> api job queue)
 minio>=7.2           # object storage client for the MinIO asset backend (compose)
 
+# --- IQ content build scripts (Phase 17/20) ---
+# scripts/build_iq_book.py + scripts/build_amthauer.py (figure crops, connected
+# components) and their tests.
+numpy>=1.26
+pillow>=10.0
+
 # --- Dev / tooling ---
 pytest>=8.3
 httpx>=0.28          # FastAPI TestClient transport
 ruff>=0.9
-mypy>=1.14
+mypy==2.4.1          # pinned: CI runs it in strict mode, a new release may add checks
 pre-commit>=4.0

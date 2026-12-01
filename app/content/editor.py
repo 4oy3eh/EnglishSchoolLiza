@@ -346,11 +346,11 @@ def semantic_errors(test: Test) -> list[str]:
                         f"{where}: правильный ответ «{item.correct}» не совпадает ни с "
                         "одним вариантом"
                     )
-                for o_no, opt in enumerate(item.options, start=1):
-                    if isinstance(opt, TextOption) and not opt.text.strip():
+                for o_no, choice in enumerate(item.options, start=1):
+                    if isinstance(choice, TextOption) and not choice.text.strip():
                         errors.append(f"{where} → вариант {o_no}: пустой текст")
-                    if isinstance(opt, ImageOption):
-                        _check_asset(opt.asset_id, f"{where} → вариант {o_no}", errors)
+                    if isinstance(choice, ImageOption):
+                        _check_asset(choice.asset_id, f"{where} → вариант {o_no}", errors)
                 _check_asset(item.image, f"{where} → картинка", errors)
             elif item.item_type == "gap_fill":
                 _check_asset(item.image, f"{where} → картинка", errors)
@@ -894,7 +894,7 @@ def is_schedule_only_change(old: Test, new: Test) -> bool:
 
 def is_cosmetic_change(old: Test, new: Test) -> bool:
     """True when only free text changed (no key / option / item-set / structure change)."""
-    return key_signature(old) == key_signature(new)
+    return bool(key_signature(old) == key_signature(new))
 
 
 def is_locked(test: Test, attempts: int) -> bool:

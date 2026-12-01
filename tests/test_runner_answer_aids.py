@@ -35,6 +35,12 @@ EXAM_JS = ROOT / "apps" / "web" / "exam.js"
 OFFICIAL = sorted(ROOT.glob("assets/official/*/import*/*.json"))
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
+# The official Cambridge papers under assets/official/ are licensed and local-only
+# (gitignored), so a fresh clone / CI has none: those checks run on the owner's
+# machine and are skipped elsewhere.
+needs_official = pytest.mark.skipif(
+    not OFFICIAL, reason="licensed papers under assets/official/ are local-only"
+)
 
 _HARNESS = r"""
 const fs = require("fs");
@@ -159,6 +165,7 @@ def _gap(iid: str, prompt: str = "Write the word.") -> dict:
 
 
 @needs_node
+@needs_official
 def test_every_official_gap_marker_is_linked_in_order(tmp_path: Path) -> None:
     assert OFFICIAL, "bundled official tests are missing"
     out = _run(tmp_path, _official())
@@ -180,6 +187,7 @@ def test_every_official_gap_marker_is_linked_in_order(tmp_path: Path) -> None:
 
 
 @needs_node
+@needs_official
 def test_paper_numbering_and_yle_numbering(tmp_path: Path) -> None:
     out = {t["id"]: t for t in _run(tmp_path, _official())["tests"]}
     ket = out["a2-key-2020"]
@@ -196,6 +204,7 @@ def test_paper_numbering_and_yle_numbering(tmp_path: Path) -> None:
 
 
 @needs_node
+@needs_official
 def test_passage_text_is_never_changed_only_markers_become_slots(tmp_path: Path) -> None:
     out = _run(tmp_path, _official())
     for test in out["tests"]:
@@ -265,6 +274,7 @@ def test_edge_cases_never_link_wrongly(tmp_path: Path) -> None:
 
 
 @needs_node
+@needs_official
 def test_word_bank_only_for_short_word_pools(tmp_path: Path) -> None:
     out = _run(tmp_path, _official())
     sections = [s for t in _official() for s in t["sections"]]
@@ -328,6 +338,7 @@ def test_clip_long_option_texts(tmp_path: Path) -> None:
 
 
 @needs_node
+@needs_official
 def test_passage_text_note_forms_link_only_by_explicit_number(tmp_path: Path) -> None:
     out = _run(tmp_path, _official())["tests"]
     note = next(s for t in out for s in t["sections"] if s["id"] == "ket-2016-additional-sec-w8")

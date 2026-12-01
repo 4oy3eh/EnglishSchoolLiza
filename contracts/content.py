@@ -271,7 +271,7 @@ _POINTS_DESC = (
 
 
 def _points_field() -> int | None:
-    return Field(default=None, ge=1, le=20, description=_POINTS_DESC)  # type: ignore[return-value]
+    return Field(default=None, ge=1, le=20, description=_POINTS_DESC)
 
 
 class SingleChoiceItem(_Base):

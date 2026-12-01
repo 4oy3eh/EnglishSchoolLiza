@@ -14,6 +14,7 @@ from __future__ import annotations
 import statistics
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 from app.integrity.writing import dedupe_events, extract_writing_features
 from contracts import (
@@ -180,13 +181,15 @@ def _device_summary(chron: list[IntegrityEvent]) -> tuple[int, bool]:
     not a device change. Deterministic and judgment-free: it reports *that* the
     device differed, never whether that means guilt (golden rule #6).
     """
-    fingerprints: list[tuple] = []
+    fingerprints: list[tuple[Any, ...]] = []
     for event in chron:
         if event.type != "device_info":
             continue
         p = event.payload if isinstance(event.payload, dict) else {}
         # `device_info` payloads are not typed on ingest: tolerate a malformed one.
-        screen = p.get("screen") if isinstance(p.get("screen"), dict) else {}
+        screen = p.get("screen")
+        if not isinstance(screen, dict):
+            screen = {}
         fingerprints.append(
             (
                 _scalar(p.get("user_agent", "")),

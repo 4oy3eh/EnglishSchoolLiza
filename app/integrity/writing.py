@@ -42,6 +42,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 from contracts import IntegrityEvent, WritingFeatures
 
@@ -107,9 +108,10 @@ def _ms(start: datetime, end: datetime) -> int:
 
 def _int(value: object) -> int:
     try:
-        return max(0, int(value))  # type: ignore[call-overload]
+        number: int = int(value)  # type: ignore[call-overload]
     except (TypeError, ValueError):
         return 0
+    return max(0, number)
 
 
 def _r(value: float) -> float:
@@ -119,7 +121,7 @@ def _r(value: float) -> float:
 # --------------------------------------------------------------------------- #
 # Replay dedupe.
 # --------------------------------------------------------------------------- #
-def _event_key(event: IntegrityEvent) -> tuple:
+def _event_key(event: IntegrityEvent) -> tuple[Any, ...]:
     payload = json.dumps(
         event.payload or {}, sort_keys=True, separators=(",", ":"), default=str
     )
@@ -136,7 +138,7 @@ def dedupe_events(events: Sequence[IntegrityEvent]) -> list[IntegrityEvent]:
     `server_ts` is deliberately NOT part of the key — a replay is ingested later.
     Pure and deterministic.
     """
-    seen: set[tuple] = set()
+    seen: set[tuple[Any, ...]] = set()
     out: list[IntegrityEvent] = []
     for event in events:
         key = _event_key(event)
@@ -429,7 +431,7 @@ def _restarts_inside(
     return max(counts.values())
 
 
-def _aggregate_stats(stats: list[IntegrityEvent]) -> dict:
+def _aggregate_stats(stats: list[IntegrityEvent]) -> dict[str, Any]:
     """Sum the additive `writing_stats` windows for one item."""
     added: dict[str, int] = {}
     inserts: dict[str, int] = {}
@@ -519,7 +521,7 @@ def _overlap(
     return total, count
 
 
-def _text_stats(text: str | None) -> dict:
+def _text_stats(text: str | None) -> dict[str, Any]:
     """Cheap, deterministic text statistics (level-mismatch evidence only)."""
     if not text:
         return {
