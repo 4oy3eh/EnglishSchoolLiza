@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -110,7 +111,7 @@ def _post_with_retry(
     url: str,
     *,
     api_key: str,
-    body: dict,
+    body: dict[str, Any],
     timeout: float,
     model: str,
     delays: tuple[float, ...],

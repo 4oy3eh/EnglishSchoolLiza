@@ -40,6 +40,7 @@ import json
 import re
 import secrets
 import time
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -137,7 +138,7 @@ def fence(kind: str, nonce: str, body: str) -> str:
     return f"<<<{kind}_{nonce}>>>\n{clean}\n<<<END_{kind}_{nonce}>>>"
 
 
-def _criteria_verdict(verdict: dict) -> tuple[float, str]:
+def _criteria_verdict(verdict: dict[str, Any]) -> tuple[float, str]:
     """Sum the four whole 0-5 subscale marks (clamped) and spell them out."""
     marks: dict[str, int] = {}
     for key in CRITERIA:
@@ -191,7 +192,7 @@ def _post_with_retry(
     url: str,
     *,
     api_key: str,
-    body: dict,
+    body: dict[str, Any],
     timeout: float,
     model: str,
     delays: tuple[float, ...],
@@ -245,7 +246,7 @@ class GeminiWritingGrader:
 
     def request_body(
         self, item: OpenWritingItem, response: str, *, level: str | None, nonce: str
-    ) -> dict:
+    ) -> dict[str, Any]:
         """The Gemini request (pure given `nonce`; exposed for tests)."""
         bullets = "\n".join(f"- {b}" for b in item.bullet_points) or "(none)"
         task = fence("TASK", nonce, f"{item.prompt}\nREQUIRED CONTENT POINTS:\n{bullets}")

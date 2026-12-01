@@ -596,9 +596,10 @@ def _writing_explanation(
 
 def _int(value: object) -> int:
     try:
-        return max(0, int(value))  # type: ignore[call-overload]
+        number: int = int(value)  # type: ignore[call-overload]
     except (TypeError, ValueError):
         return 0
+    return max(0, number)
 
 
 # --------------------------------------------------------------------------- #

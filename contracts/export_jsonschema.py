@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, TypeAdapter
 
@@ -27,7 +27,7 @@ def schema_for(model: object) -> dict[str, Any]:
     if inspect.isclass(model) and issubclass(model, BaseModel):
         return model.model_json_schema()
     # Annotated[Union[...], Field(discriminator=...)] — not a class.
-    return TypeAdapter(model).json_schema()
+    return TypeAdapter(cast(Any, model)).json_schema()
 
 
 def export(out_dir: Path = OUT_DIR) -> list[Path]:

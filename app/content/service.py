@@ -29,7 +29,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 
 from pydantic import ValidationError
 
@@ -91,7 +91,7 @@ class ImportOutcome:
 def _find_section(data: dict[str, Any], section_id: str) -> dict[str, Any]:
     for section in data["sections"]:
         if section["id"] == section_id:
-            return section
+            return cast(dict[str, Any], section)
     raise ContentNotFoundError(f"Раздел {section_id!r} не найден.")
 
 

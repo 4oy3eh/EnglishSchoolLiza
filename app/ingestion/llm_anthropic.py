@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from app.core.logging import get_logger
 from app.ingestion.extract import ExtractedDocument
@@ -70,7 +70,7 @@ class AnthropicStructurer:
             max_tokens=self.max_tokens,
             system=_SYSTEM,
             # Our hand-built multimodal blocks are looser than the SDK's TypedDicts.
-            messages=[{"role": "user", "content": content}],  # type: ignore[typeddict-item]
+            messages=cast(Any, [{"role": "user", "content": content}]),
             output_format=DraftTest,
         )
         latency_ms = (time.perf_counter() - start) * 1000.0

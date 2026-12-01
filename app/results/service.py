@@ -65,6 +65,7 @@ from contracts import (
     GradingResult,
     IntegrityProfile,
     OpenWritingItem,
+    SkillReport,
     Test,
 )
 from contracts.papers import served_test
@@ -359,7 +360,7 @@ class ResultsService:
         status: str = "complete"
         summary = ""
         model_id = None
-        skills = []
+        skills: list[SkillReport] = []
         error: str | None = None
         try:
             skills, summary, model_id = self.feedback.build_report(test, grading, answers)
@@ -374,6 +375,8 @@ class ResultsService:
         context = self.analysis_context(test, grading, answers)
         fingerprint = self._fingerprint(attempt_id, context)
         reused = self._reusable(attempt_id, fingerprint) if self.reuse_verdict else None
+        profile: IntegrityProfile | None
+        verdict: AnalysisVerdict | None
         if reused is not None:
             profile, verdict = reused
             log.info(

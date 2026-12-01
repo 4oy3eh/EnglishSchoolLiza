@@ -134,7 +134,7 @@ class GradingService:
     def _grade_choose_one(
         self,
         group: list[OpenWritingItem],
-        responses: dict[str, str | None],
+        responses: Mapping[str, str | None],
         level: str | None = None,
     ) -> list[ItemGrade]:
         """'Choose one of these' (B1 Writing Part 2): exactly ONE task counts.
@@ -561,7 +561,7 @@ def _manual(target: ItemGrade, awarded: float, max_points: float) -> ItemGrade:
         item_id=target.item_id,
         awarded=awarded,
         max_points=max_points,
-        method=method,  # type: ignore[arg-type]
+        method=method,
         needs_review=False,
     )
 

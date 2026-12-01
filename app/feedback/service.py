@@ -17,6 +17,7 @@ from app.core.logging import get_logger
 from app.feedback.llm import FeedbackLLM, ItemContext, SkillBreakdown
 from contracts import (
     GradingResult,
+    ItemGrade,
     OpenWritingItem,
     SkillReport,
     Test,
@@ -88,7 +89,7 @@ class FeedbackService:
         return reports, draft.summary, draft.model_id
 
     def _breakdowns(
-        self, test: Test, grades: dict, answers: dict[str, str]
+        self, test: Test, grades: dict[str, ItemGrade], answers: dict[str, str]
     ) -> list[SkillBreakdown]:
         """Group items by section score skill (`reported_skill` or `skill`: B2-C2
         Use of English is its own skill), in test order, with per-item context."""

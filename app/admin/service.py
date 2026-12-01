@@ -116,6 +116,7 @@ from contracts import (
     DrawingLinesTarget,
     GapFillItem,
     GradingResult,
+    IntegrityEvent,
     IntegrityProfile,
     IQReport,
     Item,
@@ -126,10 +127,12 @@ from contracts import (
     MatchingPoolStimulus,
     OpenWritingItem,
     RosterEntry,
+    Section,
     SingleChoiceItem,
+    SkillReport,
     Test,
 )
-from contracts.content import FIVE_SKILL_LEVELS
+from contracts.content import FIVE_SKILL_LEVELS, Paper
 from contracts.papers import (
     PAPER_LABELS,
     PaperSelectionError,
@@ -216,7 +219,9 @@ def _decode_change(
     """
     if isinstance(item, SingleChoiceItem):
         try:
-            key = layout.to_canonical(item.id, int(raw))  # type: ignore[arg-type]
+            if not isinstance(raw, (int, float, str)):
+                raise TypeError(f"not a displayed index: {raw!r}")
+            key = layout.to_canonical(item.id, int(raw))
             return f"{key} — {_render_option(item, key)}"
         except (ValueError, TypeError, IndexError, KeyError):
             return str(raw)
@@ -226,7 +231,10 @@ def _decode_change(
 
 
 def _render_change(
-    item: Item | None, layout: AttemptLayout, payload: dict | None, pool_by_key: dict[str, str]
+    item: Item | None,
+    layout: AttemptLayout,
+    payload: dict[str, Any] | None,
+    pool_by_key: dict[str, str],
 ) -> str:
     """Render one `answer_change` payload (full or recorder-truncated) for the teacher.
 
@@ -239,7 +247,8 @@ def _render_change(
     p = payload or {}
     raw = p.get("value")
     if p.get("truncated") and isinstance(raw, str):
-        tail = p.get("tail") if isinstance(p.get("tail"), str) else ""
+        tail_raw = p.get("tail")
+        tail = tail_raw if isinstance(tail_raw, str) else ""
         try:
             length = int(p.get("length"))  # type: ignore[arg-type]
         except (TypeError, ValueError):
@@ -258,8 +267,13 @@ class _ReviewContext:
     test: Test
     layout: AttemptLayout
     item_no: dict[str, str]  # item_id -> printed question number
-    item_by_id: dict[str, tuple]  # item_id -> (section, item)
-    pool_by_item: dict[str, dict]  # item_id -> {pool key: text}
+    item_by_id: dict[str, tuple[Section, Item]]  # item_id -> (section, item)
+    pool_by_item: dict[str, dict[str, str]]  # item_id -> {pool key: text}
+
+
+def _paper_ids(papers: Iterable[str] | None) -> list[str] | None:
+    """Assigned paper ids as a plain `list[str]` (the admin view models' type)."""
+    return None if papers is None else list(papers)
 
 
 @dataclass
@@ -306,7 +320,9 @@ def _skills_average(per_skill: dict[str, tuple[float, float]]) -> float | None:
     return round(sum(pcts) / len(pcts), 1) if pcts else None
 
 
-def _cambridge_scale(level: str, per_skill: dict[str, tuple[float, float]]):
+def _cambridge_scale(
+    level: str, per_skill: dict[str, tuple[float, float]]
+) -> CambridgeScale | None:
     """The approximate Cambridge English Scale view (B2-C2), else None."""
     if not scale_has(level):
         return None
@@ -434,7 +450,9 @@ _AUDIO_NOTE_RU = {
 }
 
 
-def _fmt_pos(seconds) -> str:
+def _fmt_pos(seconds: object) -> str:
+    if not isinstance(seconds, (int, float, str)):
+        return "?"
     try:
         total = int(float(seconds))
     except (TypeError, ValueError):
@@ -442,7 +460,13 @@ def _fmt_pos(seconds) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def _timeline_label(ev, no: str | None, item, pool: dict, layout: AttemptLayout) -> str:
+def _timeline_label(
+    ev: IntegrityEvent,
+    no: str | None,
+    item: Item | None,
+    pool: dict[str, str],
+    layout: AttemptLayout,
+) -> str:
     """Render one captured event as a plain sentence for a human reviewer.
 
     Russian, like the rest of the teacher dashboard (capture only — judges nothing)."""
@@ -525,8 +549,10 @@ def _chars(n: int) -> str:
 
 
 def _int(value: object) -> int:
+    if not isinstance(value, (int, float, str)):
+        return 0
     try:
-        return max(0, int(value))  # type: ignore[call-overload]
+        return max(0, int(value))
     except (TypeError, ValueError):
         return 0
 
@@ -559,11 +585,12 @@ class _TypingFold:
     short_bursts: int = 0
     non_keyboard_kinds: list[str] = field(default_factory=list)
 
-    def add_stats(self, ev, at: datetime) -> None:
+    def add_stats(self, ev: IntegrityEvent, at: datetime) -> None:
         p = ev.payload or {}
         self.at = at
         self.flushes += 1
-        added = p.get("added") if isinstance(p.get("added"), dict) else {}
+        added_raw = p.get("added")
+        added: dict[Any, Any] = added_raw if isinstance(added_raw, dict) else {}
         for input_type, n in added.items():
             if input_type in KEYBOARD_INPUT_TYPES:
                 self.typed += _int(n)
@@ -623,7 +650,7 @@ class _TypingFold:
         )
 
 
-def _is_short_keyboard_burst(ev) -> bool:
+def _is_short_keyboard_burst(ev: IntegrityEvent) -> bool:
     """A trusted keyboard-type burst no longer than a swiped/autocorrected word."""
     p = ev.payload or {}
     return (
@@ -634,7 +661,7 @@ def _is_short_keyboard_burst(ev) -> bool:
     )
 
 
-def _writing_event_label(ev, no: str | None) -> tuple[str, bool]:
+def _writing_event_label(ev: IntegrityEvent, no: str | None) -> tuple[str, bool]:
     """Sentence + highlight for field_focus / field_blur / input_burst /
     paste_attempt / fullscreen_exit (writing_stats is folded, see `_TypingFold`)."""
     p = ev.payload or {}
@@ -681,7 +708,7 @@ def _opt_str(value: object) -> str | None:
     return None if value is None else str(value)
 
 
-def _build_devices(events) -> list[DeviceCapture]:
+def _build_devices(events: Iterable[IntegrityEvent]) -> list[DeviceCapture]:
     """Parse `device_info` captures into the teacher-facing device list."""
     out: list[DeviceCapture] = []
     for ev in events:
@@ -942,7 +969,7 @@ def _top_rule_titles(verdict: AnalysisVerdict) -> list[str]:
     return list(dict.fromkeys(h.title_ru for h in verdict.rules))[:TOP_RULES_IN_LIST]
 
 
-def _report_status(report, attempt, now: datetime) -> str:
+def _report_status(report: AttemptReport | None, attempt: Attempt, now: datetime) -> str:
     """The dashboard chip state: complete / failed / pending / missing.
 
     With a stored report its own status wins. Without one: a student still working
@@ -1167,7 +1194,7 @@ class AdminService:
         return self.get_test(test_id)
 
     # -- content editing (no code: update / copy / import / export / assets) - #
-    def _content(self, action: str, target: str, fn: Callable[[], Any]) -> Any:
+    def _content[T](self, action: str, target: str, fn: Callable[[], T]) -> T:
         """Run a content-engine write, mapping its refusals to AdminError (same Russian
         text, same 400 / 404 / 409) and logging the admin action."""
         try:
@@ -1179,7 +1206,9 @@ class AdminService:
         log.info("admin %s target=%s ok", action, target)
         return result
 
-    def update_test_meta(self, test_id: str, patch: dict, *, force: bool = False) -> Test:
+    def update_test_meta(
+        self, test_id: str, patch: dict[str, Any], *, force: bool = False
+    ) -> Test:
         return self._content(
             "update_test_meta",
             test_id,
@@ -1240,7 +1269,7 @@ class AdminService:
         )
 
     def update_section(
-        self, test_id: str, section_id: str, patch: dict, *, force: bool = False
+        self, test_id: str, section_id: str, patch: dict[str, Any], *, force: bool = False
     ) -> Test:
         return self._content(
             "update_section",
@@ -1260,7 +1289,9 @@ class AdminService:
             lambda: self.content.reorder_items(test_id, section_id, order),
         )
 
-    def update_item(self, test_id: str, item_id: str, item: dict, *, force: bool = False) -> Test:
+    def update_item(
+        self, test_id: str, item_id: str, item: dict[str, Any], *, force: bool = False
+    ) -> Test:
         return self._content(
             "update_item",
             f"{test_id}/{item_id}",
@@ -1268,7 +1299,12 @@ class AdminService:
         )
 
     def add_item(
-        self, test_id: str, section_id: str, item: dict, *, position: int | None = None
+        self,
+        test_id: str,
+        section_id: str,
+        item: dict[str, Any],
+        *,
+        position: int | None = None,
     ) -> Test:
         return self._content(
             "add_item",
@@ -1283,7 +1319,9 @@ class AdminService:
             lambda: self.content.remove_item(test_id, item_id),
         )
 
-    def add_section(self, test_id: str, section: dict, *, position: int | None = None) -> Test:
+    def add_section(
+        self, test_id: str, section: dict[str, Any], *, position: int | None = None
+    ) -> Test:
         return self._content(
             "add_section",
             test_id,
@@ -1309,7 +1347,7 @@ class AdminService:
 
     def import_test(
         self,
-        data: bytes | str | dict,
+        data: bytes | str | dict[str, Any],
         assets: dict[str, bytes | BinaryIO],
         *,
         replace: bool = False,
@@ -1408,12 +1446,16 @@ class AdminService:
             papers=infos,
         )
 
-    def set_paper_minutes(self, test_id: str, minutes: dict[str, Any] | None) -> Test:
+    def set_paper_minutes(self, test_id: str, minutes: Mapping[Paper, int] | None) -> Test:
         """Explicit per-paper minutes (None = proportional). Timing meta: allowed on
         a published test with attempts; running deadlines never move."""
         self.get_test(test_id)
+        # The content engine keys the mapping by plain str (a Paper id is a str).
+        by_paper = None if minutes is None else {str(k): v for k, v in minutes.items()}
         test = self._content(
-            "set_paper_minutes", test_id, lambda: self.content.set_paper_minutes(test_id, minutes)
+            "set_paper_minutes",
+            test_id,
+            lambda: self.content.set_paper_minutes(test_id, by_paper),
         )
         log.info("admin set_paper_minutes test=%s -> %s", test_id, test.paper_minutes)
         return test
@@ -1674,7 +1716,7 @@ class AdminService:
                 "Ученик ещё пишет тест — переоткрывать нечего. Переоткрыть можно "
                 "только сданную работу или работу, у которой вышло время."
             )
-        update: dict = {"status": "in_progress", "submitted_at": None}
+        update: dict[str, Any] = {"status": "in_progress", "submitted_at": None}
         if extend_minutes is not None:
             if extend_minutes <= 0:
                 raise AdminValidationError("Продление должно быть больше 0 минут.")
@@ -1730,7 +1772,7 @@ class AdminService:
 
     # -- manual grading (teacher marks writing / overrides a gap ✓/✗) -------- #
     def _apply_manual_grades(
-        self, attempt_id, grading, manual: list[ManualGrade] | None = None
+        self, attempt_id: str, grading: GradingResult, manual: list[ManualGrade] | None = None
     ) -> tuple[GradingResult, set[str]]:
         """Overlay the teacher's stored marks onto an auto `GradingResult`.
 
@@ -1863,7 +1905,9 @@ class AdminService:
         return item_max_points(item, test.level)
 
     # -- results (score + advisory verdict + replay) ------------------------ #
-    def _base_grading(self, attempt_id: str, report: AttemptReport | None):
+    def _base_grading(
+        self, attempt_id: str, report: AttemptReport | None
+    ) -> tuple[GradingResult, list[SkillReport], str, str, str | None]:
         """The auto-grade for a read, plus the per-skill report and finalize status.
 
         Reads the frozen `AttemptReport` written once at submit (no LLM on load). If
@@ -1902,7 +1946,7 @@ class AdminService:
         timeline = self._build_timeline(ctx, events) if ctx else []
         whole = self.content.get_test(attempt.test_id)
         partial = partial_label(whole, attempt.papers) if whole is not None else None
-        if partial and attempt.started_at is not None:
+        if partial and whole is not None and attempt.started_at is not None:
             # Metadata only (rule #6): which parts this attempt served.
             timeline.insert(
                 0,
@@ -1985,7 +2029,7 @@ class AdminService:
             skill_totals=skill_totals,
             skills_average_percent=skills_avg,
             cambridge_scale=cambridge,
-            papers=attempt.papers if partial else None,
+            papers=_paper_ids(attempt.papers) if partial else None,
             papers_label=partial,
             overall_note=overall_note,
             iq=self._iq_report(grading),
@@ -2100,7 +2144,7 @@ class AdminService:
         log.info("admin finalize_missing test=%s -> %d attempt(s)", test_id, len(ids))
         return ids
 
-    def _review_context(self, attempt) -> _ReviewContext | None:
+    def _review_context(self, attempt: Attempt) -> _ReviewContext | None:
         """Authoring test + per-attempt option layout + question lookups.
 
         Built once per `attempt_result` and shared by the per-question review and
@@ -2121,8 +2165,8 @@ class AdminService:
         layout = build_attempt_layout(bank, attempt.seed)
 
         item_no: dict[str, str] = {}
-        item_by_id: dict[str, tuple] = {}
-        pool_by_item: dict[str, dict] = {}
+        item_by_id: dict[str, tuple[Section, Item]] = {}
+        pool_by_item: dict[str, dict[str, str]] = {}
         running = 0
         for section in test.sections:
             pool = (
@@ -2139,7 +2183,11 @@ class AdminService:
         return _ReviewContext(test, layout, item_no, item_by_id, pool_by_item)
 
     def _build_responses(
-        self, ctx: _ReviewContext, grading, events, manual_ids: set[str]
+        self,
+        ctx: _ReviewContext,
+        grading: GradingResult,
+        events: list[IntegrityEvent],
+        manual_ids: set[str],
     ) -> list[ItemResponse]:
         """Join the authoring key, the stored answers, grades and the replay into
         one per-question review (answer vs key, ✓/✗, full writing, change history).
@@ -2149,7 +2197,7 @@ class AdminService:
         and no integrity signal is consulted (golden rule #2)."""
         answers = {a.item_id: a.response for a in self.attempts.get_answers(grading.attempt_id)}
         grades = {g.item_id: g for g in grading.items}
-        history: dict[str, list] = {}
+        history: dict[str, list[IntegrityEvent]] = {}
         for ev in events:
             if ev.type == "answer_change" and ev.item_id:
                 history.setdefault(ev.item_id, []).append(ev)
@@ -2160,7 +2208,8 @@ class AdminService:
                 pool_by_key = ctx.pool_by_item[item.id]
                 grade = grades.get(item.id)
                 resp = answers.get(item.id)
-                is_writing = isinstance(item, OpenWritingItem)
+                writing = item if isinstance(item, OpenWritingItem) else None
+                is_writing = writing is not None
                 is_manual = item.id in manual_ids
                 rows.append(
                     ItemResponse(
@@ -2171,8 +2220,8 @@ class AdminService:
                         skill=section.score_skill,
                         item_type=item.item_type,
                         prompt=item.prompt,
-                        bullet_points=item.bullet_points if is_writing else [],
-                        word_min=item.word_min if is_writing else None,
+                        bullet_points=writing.bullet_points if writing is not None else [],
+                        word_min=writing.word_min if writing is not None else None,
                         student_answer=_render_student(item, resp, pool_by_key),
                         writing_text=resp if is_writing else None,
                         correct_answer=_render_correct(item, pool_by_key),
@@ -2230,7 +2279,9 @@ class AdminService:
                 )
         return rows
 
-    def _build_timeline(self, ctx: _ReviewContext, events) -> list[TimelineEntry]:
+    def _build_timeline(
+        self, ctx: _ReviewContext, events: list[IntegrityEvent]
+    ) -> list[TimelineEntry]:
         """Decode the raw replay into a human, chronological 'what they did' list.
 
         Writing telemetry is rendered compactly: `writing_stats` flushes (and short
@@ -2326,7 +2377,7 @@ class AdminService:
                     report_status=row.status,
                     report_error=row.report.error if row.report is not None else None,
                     submitted_at=_finished_at(row.attempt),
-                    papers=row.attempt.papers if partial else None,
+                    papers=_paper_ids(row.attempt.papers) if partial else None,
                     papers_label=partial,
                 )
             )
@@ -2504,7 +2555,7 @@ class AdminService:
         grading, manual_ids = self._apply_manual_grades(attempt_id, base)
         skill_of = _skill_by_item(test)
         per_skill = _per_skill(grading, skill_of)
-        feedback = {s.skill: s for s in skills}
+        feedback: dict[str, SkillReport] = {s.skill: s for s in skills}
         skill_rows = [
             SkillScore(
                 skill=skill,
