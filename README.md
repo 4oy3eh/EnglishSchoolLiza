@@ -8,6 +8,7 @@ plus evidence-based integrity flags — not a hunch.**
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![SQLAlchemy 2.0](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00)
+![mypy strict](https://img.shields.io/badge/mypy-strict-2A6DB2)
 ![ruff](https://img.shields.io/badge/lint-ruff-D7FF64)
 ![tests](https://img.shields.io/badge/tests-1500%2B-brightgreen)
 
@@ -194,7 +195,7 @@ the import boundaries (e.g. grading never imports telemetry).
 | AI | Google Gemini (writing grading, feedback, integrity second opinion), Anthropic Claude (ingestion, alternative graders), WhisperX (speech-to-text) |
 | Content | PyMuPDF, rapidfuzz, NumPy + Pillow (figure extraction) |
 | Frontend | Vanilla JavaScript + HTML/CSS, canvas drawing, responsive from phone to desktop |
-| Quality | pytest, Playwright E2E, ruff, pre-commit, GitHub Actions |
+| Quality | pytest, Playwright E2E, mypy `--strict`, ruff, pre-commit, GitHub Actions |
 | Ops | Docker Compose, Cloudflare Tunnel / ngrok, online SQLite backups |
 
 ## Quality
@@ -203,7 +204,7 @@ the import boundaries (e.g. grading never imports telemetry).
   invariant tests (no answer keys on the wire, engine import boundaries, deterministic
   integrity features) and **Playwright browser E2E** for the student runner, IQ runner,
   listening, telemetry and teacher dashboard.
-- Type-annotated code, `ruff`, pre-commit hooks, CI on every push and pull request.
+- `mypy --strict` clean, `ruff`, pre-commit hooks, CI on every push and pull request.
 - 15 Alembic migrations, all reversible, kept in lockstep with the contracts.
 - Structured logging at every boundary (request, attempt lifecycle, grading, every LLM
   call).
@@ -232,7 +233,7 @@ python -m playwright install chromium
 make migrate && make seed
 make run              # http://localhost:8000 — dashboard password `change-me` (dev, localhost only)
 make test             # full suite, incl. browser E2E
-make lint
+make lint && make typecheck
 ```
 
 Optional: put a `GEMINI_API_KEY` in `.env` to enable automatic writing grading and
