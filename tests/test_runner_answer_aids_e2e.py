@@ -26,6 +26,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -243,6 +244,31 @@ def _go(page, item_id: str) -> None:  # noqa: ANN001
     page.wait_for_selector(f"#q-{item_id}")
 
 
+def _wait_answer_changes(
+    db_url: str, attempt_id: str, expected: set[tuple[str, object]], timeout_s: float = 10.0
+) -> list[tuple[str, object]]:
+    """Poll the ingest store until every `expected` answer_change has landed.
+
+    `rec.flush(true)` hands the events to `navigator.sendBeacon` on a healthy network:
+    the recorder's queue is empty at once, but the beacon reaches the server later.
+
+    Args:
+        db_url: The live server's database URL.
+        attempt_id: The attempt whose events are read.
+        expected: (item_id, value) pairs that must all be stored.
+        timeout_s: How long to wait before returning what is there.
+
+    Returns:
+        Every stored (item_id, value) pair, in ingest order.
+    """
+    deadline = time.monotonic() + timeout_s
+    changes = _answer_changes(db_url, attempt_id)
+    while not expected <= set(changes) and time.monotonic() < deadline:
+        time.sleep(0.2)
+        changes = _answer_changes(db_url, attempt_id)
+    return changes
+
+
 def _answer_changes(db_url: str, attempt_id: str) -> list[tuple[str, object]]:
     """(item_id, value) of every stored `answer_change` (the real ingest store)."""
     engine = create_engine(db_url)
@@ -336,7 +362,11 @@ def test_word_bank_tap_reuse_clear_drag_keyboard_and_resume(
             # Telemetry still sees every placement as an answer_change.
             page.evaluate("() => rec.flush(true)")
             page.wait_for_function("() => !rec.queue.length && !rec._inflight.length", timeout=8000)
-            changes = _answer_changes(db_url, started["attempt_id"])
+            changes = _wait_answer_changes(
+                db_url,
+                started["attempt_id"],
+                {("wb-q1", "A"), ("wb-q2", "C"), ("wb-q3", ""), ("wb-q3", "B")},
+            )
             assert ("wb-q1", "A") in changes and ("wb-q2", "C") in changes
             assert ("wb-q3", "") in changes and ("wb-q3", "B") in changes
 

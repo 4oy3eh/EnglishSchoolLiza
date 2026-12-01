@@ -317,8 +317,12 @@ def test_import_edit_preview_approve_student_sees_edit(live_server: str) -> None
             )
 
             # Approve the copy, then re-import over it with «заменить»: unpublished.
-            # (Dismiss the sticky error toast from the refused save first.)
-            page.locator(".toast.error button").first.click()
+            # (Dismiss every sticky error toast first: the refused save's, and the invalid
+            # save's from above unless the 4-toast cap already evicted it - that depends
+            # on how many 4 s "ok" toasts are still alive, i.e. on the machine's speed.)
+            error_close = page.locator(".toast.error button")
+            while error_close.count():
+                error_close.first.click()
             page.click("#navTests")
             page.locator("#reviewTable tbody tr", has_text="E2E editor test").locator(
                 '[data-act="approve"]'

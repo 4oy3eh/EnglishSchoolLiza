@@ -803,7 +803,11 @@ def test_restored_telemetry_survives_a_second_reload_before_any_send(
             page.reload()
             page.wait_for_function("() => window.__recorder !== undefined")
             page.wait_for_function(in_queue, arg=marker)
-            assert _marker_events(db_url, attempt_id, marker) == 0
+            # Load 2's hung keepalive fetch may still land: current Chromium releases
+            # it past `page.route` when the page navigates away (a real keepalive
+            # request outlives its page). It is one tolerated duplicate at most - the
+            # property under test is that load 3 still queues the marker (above).
+            assert _marker_events(db_url, attempt_id, marker) <= 1
 
             # Network back: it lands, and the snapshot goes once the queue drains.
             # (unroute before polling the DB - see the answer-save test.)
